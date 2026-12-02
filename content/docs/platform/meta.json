@@ -1,0 +1,9 @@
+{
+  "title": "Core Platform",
+  "pages": [
+    "marketplace-and-templates",
+    "pods",
+    "storage-and-backups",
+    "ssh-and-console"
+  ]
+}

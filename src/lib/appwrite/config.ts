@@ -2,7 +2,10 @@ export const APPWRITE_CONFIG = {
   endpoint:
     process.env.NEXT_PUBLIC_APPWRITE_ENDPOINT || "https://cloud.appwrite.io/v1",
   projectId: process.env.NEXT_PUBLIC_APPWRITE_PROJECT_ID || "",
-  databaseId: process.env.APPWRITE_DATABASE_ID || "voltgpu",
+  databaseId:
+    process.env.NEXT_PUBLIC_APPWRITE_DATABASE_ID ||
+    process.env.APPWRITE_DATABASE_ID ||
+    "voltgpu",
   collections: {
     userProfiles: "user_profiles",
     sshKeys: "ssh_keys",
@@ -16,6 +19,11 @@ export const APPWRITE_CONFIG = {
     backups: "backups",
     notifications: "notifications",
     apiKeys: "api_keys",
+    supportTickets: "support_tickets",
+    supportMessages: "support_messages",
+  },
+  buckets: {
+    supportAttachments: "support_attachments",
   },
 } as const;
 
@@ -29,6 +37,7 @@ export interface UserProfileDoc {
   balance_micro_usd: number;
   max_concurrent_pods: number;
   low_balance_warned_at?: string | null;
+  compliance_accepted_at?: string | null;
 }
 
 export interface SshKeyDoc {
@@ -121,6 +130,11 @@ export interface OperatorSettingsDoc {
   telegram_bot_token?: string | null;
   telegram_chat_id?: string | null;
   alert_email?: string | null;
+  alert_support_tickets?: boolean | null;
+  alert_revenue_topups?: boolean | null;
+  alert_user_signups?: boolean | null;
+  alert_pod_faults?: boolean | null;
+  alert_daily_digest?: boolean | null;
 }
 
 export interface VolumeDoc {
@@ -177,4 +191,58 @@ export interface ApiKeyDoc {
   revoked: boolean;
   last_used_at?: string | null;
   expires_at?: string | null;
+}
+
+export type SupportCategory =
+  | "pod_issue"
+  | "billing"
+  | "ssh_access"
+  | "account"
+  | "feature_request"
+  | "other";
+
+export type SupportPriority = "low" | "normal" | "high" | "urgent";
+
+export type SupportStatus =
+  | "open"
+  | "waiting_on_staff"
+  | "waiting_on_user"
+  | "resolved"
+  | "closed";
+
+export interface SupportAttachmentMeta {
+  fileId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface SupportTicketDoc {
+  $id: string;
+  $createdAt: string;
+  user_id: string;
+  user_email?: string | null;
+  user_name?: string | null;
+  subject: string;
+  category: SupportCategory;
+  priority: SupportPriority;
+  status: SupportStatus;
+  related_pod_id?: string | null;
+  assigned_admin_id?: string | null;
+  last_message_at: string;
+  last_message_preview?: string | null;
+  unread_by_user: boolean;
+  unread_by_admin: boolean;
+}
+
+export interface SupportMessageDoc {
+  $id: string;
+  $createdAt: string;
+  ticket_id: string;
+  sender_id: string;
+  sender_name?: string | null;
+  sender_role: "user" | "admin" | "system";
+  body: string;
+  is_internal_note: boolean;
+  attachments_json?: string | null;
 }

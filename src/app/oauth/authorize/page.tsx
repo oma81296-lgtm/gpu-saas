@@ -9,10 +9,10 @@ import {
   CheckCircle2,
   ShieldCheck,
   XCircle,
-  Zap,
 } from "lucide-react";
 import { BRAND, formatMicroUsd } from "@/lib/brand";
 import { useAuth } from "@/components/auth-provider";
+import { BrandLogo } from "@/components/brand-logo";
 import {
   Badge,
   Button,
@@ -125,12 +125,7 @@ function OAuthAuthorizeInner() {
       <Card className="w-full max-w-lg p-6 space-y-6 border-zinc-800/90">
         {/* Header */}
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center gap-2 font-semibold">
-            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-              <Zap className="h-4 w-4" />
-            </span>
-            <span className="text-lg text-white">{BRAND.name}</span>
-          </div>
+          <BrandLogo size="lg" />
           <div className="flex items-center justify-center gap-2 pt-1">
             <Badge variant="emerald">
               <Bot className="h-3 w-3" />

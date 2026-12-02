@@ -41,45 +41,62 @@ export default function BackupsPage() {
   // Restore modal state
   const [restoreTarget, setRestoreTarget] = useState<BackupDoc | null>(null);
   const [selectedPodId, setSelectedPodId] = useState("");
-  const [restorePath, setRestorePath] = useState("/root");
+  const [restorePath, setRestorePath] = useState("/root/restored");
   const [restoring, setRestoring] = useState(false);
 
-  const loadData = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      const [bkRes, podsRes] = await Promise.all([
-        authFetch("/api/backups"),
-        authFetch("/api/pods"),
-      ]);
-      const bkData = (await bkRes.json()) as {
-        backups?: BackupDoc[];
-        retailPerGbMonthUsd?: number;
-        error?: string;
-      };
-      if (!bkRes.ok) throw new Error(bkData.error || "Failed to load backups");
-      setBackups(bkData.backups || []);
-      setRetailPerGbMonthUsd(bkData.retailPerGbMonthUsd ?? null);
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (!user) return;
+      if (!silent) setLoading(true);
+      try {
+        const [bkRes, podsRes] = await Promise.all([
+          authFetch("/api/backups"),
+          authFetch("/api/pods"),
+        ]);
+        const bkData = (await bkRes.json()) as {
+          backups?: BackupDoc[];
+          retailPerGbMonthUsd?: number;
+          error?: string;
+        };
+        if (!bkRes.ok) throw new Error(bkData.error || "Failed to load backups");
+        setBackups(bkData.backups || []);
+        setRetailPerGbMonthUsd(bkData.retailPerGbMonthUsd ?? null);
 
-      if (podsRes.ok) {
-        const pData = (await podsRes.json()) as { pods?: PodDoc[] };
-        const active = (pData.pods || []).filter((p) => p.status === "running");
-        setRunningPods(active);
-        if (active.length > 0 && !selectedPodId) {
-          setSelectedPodId(active[0].$id);
+        if (podsRes.ok) {
+          const pData = (await podsRes.json()) as { pods?: PodDoc[] };
+          const active = (pData.pods || []).filter((p) => p.status === "running");
+          setRunningPods(active);
+          if (active.length > 0 && !selectedPodId) {
+            setSelectedPodId(active[0].$id);
+          }
         }
+      } catch (err) {
+        if (!silent) {
+          toast.error(err instanceof Error ? err.message : "Failed to load backups");
+        }
+      } finally {
+        if (!silent) setLoading(false);
       }
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to load backups");
-    } finally {
-      setLoading(false);
-    }
-  }, [user, authFetch, selectedPodId]);
+    },
+    [user, authFetch, selectedPodId]
+  );
 
   useEffect(() => {
     if (!authLoading && user) void loadData();
     if (!authLoading && !user) setLoading(false);
   }, [authLoading, user, loadData]);
+
+  // Auto-poll every 8s while any backup is still pending or uploading
+  const hasInProgressBackups = backups.some(
+    (b) => b.status === "in_progress" || b.status === "pending"
+  );
+  useEffect(() => {
+    if (!user || !hasInProgressBackups) return;
+    const interval = setInterval(() => {
+      void loadData(true);
+    }, 8000);
+    return () => clearInterval(interval);
+  }, [user, hasInProgressBackups, loadData]);
 
   async function handleDelete(backup: BackupDoc) {
     if (
@@ -232,7 +249,7 @@ export default function BackupsPage() {
                           disabled={bk.status !== "completed"}
                           onClick={() => {
                             setRestoreTarget(bk);
-                            setRestorePath(bk.backup_path || "/root");
+                            setRestorePath("/root/restored");
                           }}
                         >
                           <RotateCcw className="h-3.5 w-3.5" />

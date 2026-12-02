@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth-provider";
 import { ThemeProvider } from "@/components/theme-provider";
+import { TopUpProvider } from "@/components/topup-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { BRAND } from "@/lib/brand";
 import "./globals.css";
@@ -39,7 +40,9 @@ export default function RootLayout({
       >
         <ThemeProvider>
           <TooltipProvider>
-            <AuthProvider>{children}</AuthProvider>
+            <AuthProvider>
+              <TopUpProvider>{children}</TopUpProvider>
+            </AuthProvider>
           </TooltipProvider>
         </ThemeProvider>
       </body>

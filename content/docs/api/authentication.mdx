@@ -1,0 +1,46 @@
+---
+title: Authentication & Security
+description: Authenticate with VoltGPU API keys, OAuth tokens, and protect your account with two-factor authentication (MFA).
+---
+
+Every protected VoltGPU API route accepts either an active browser session or a bearer **API Key**.
+
+## API Keys
+
+VoltGPU API keys use the `vgpu_live_` prefix (e.g., `vgpu_live_a1b2c3...`).
+
+1. Open [API Keys](/api-keys) in the console.
+2. Click **Create API Key**, give it a descriptive name, and copy the secret token immediately—VoltGPU stores only a SHA-256 hash and cannot display the plaintext key again.
+3. Include the key in your HTTP requests:
+
+```bash
+curl https://<your-voltgpu-domain>/api/me \
+  -H "Authorization: Bearer vgpu_live_your_api_key_here"
+```
+
+<Callout type="warn">
+  Never commit `vgpu_live_` keys to source control or expose them in client-side browser code. If a key is leaked, revoke it immediately on [API Keys](/api-keys) or via `DELETE /api/api-keys/:id`.
+</Callout>
+
+## Two-Factor Authentication (MFA)
+
+You can enable TOTP-based two-factor authentication from [Account & Security](/account). Once enabled, console logins require a 6-digit verification code on `/mfa-challenge`.
+
+## Error Responses
+
+All REST endpoints return consistent JSON error payloads:
+
+```json
+{
+  "error": "Validation failed",
+  "details": ["podName: Use letters, numbers, dots, underscores or hyphens"]
+}
+```
+
+| HTTP Status | Meaning |
+| :--- | :--- |
+| `400` | Invalid request body or Zod schema validation error (`details` included). |
+| `401` | Missing, invalid, or revoked credentials. |
+| `403` | Authenticated user does not own the requested resource or lacks permission. |
+| `409` | Conflict with current resource state (e.g., running `exec` on a stopped pod). |
+| `500` / `502` | Internal or upstream infrastructure error. |

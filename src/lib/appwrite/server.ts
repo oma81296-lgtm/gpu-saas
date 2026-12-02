@@ -1,4 +1,4 @@
-import { Account, Client, Databases, ID, Query, Users } from "node-appwrite";
+import { Account, Client, Databases, ID, Query, Storage, Users } from "node-appwrite";
 import { NextRequest } from "next/server";
 import { hashApiKey, isApiKeyToken } from "@/lib/api-keys";
 import { APPWRITE_CONFIG, ApiKeyDoc, UserProfileDoc } from "./config";
@@ -21,6 +21,7 @@ export function createAdminAppwrite() {
   return {
     client,
     databases: new Databases(client),
+    storage: new Storage(client),
     users: new Users(client),
   };
 }
@@ -215,10 +216,15 @@ export async function ensureUserProfile(
 
   if (res.documents.length > 0) {
     const existing = res.documents[0] as unknown as UserProfileDoc;
-    // Backfill email or name if an OAuth login supplies previously missing profile fields
+    // Backfill email or sync display name from Appwrite Account to user profile
     const patch: Partial<Pick<UserProfileDoc, "email" | "name">> = {};
     if (!existing.email && normalizedEmail) patch.email = normalizedEmail;
-    if (!existing.name && normalizedName) patch.name = normalizedName;
+    const explicitName = (name || "").trim();
+    if (explicitName && existing.name !== explicitName) {
+      patch.name = explicitName;
+    } else if (!existing.name && normalizedName) {
+      patch.name = normalizedName;
+    }
     if (Object.keys(patch).length > 0) {
       const updated = await databases
         .updateDocument(
@@ -234,21 +240,76 @@ export async function ensureUserProfile(
   }
 
   const role = isAdminEmail(normalizedEmail) ? "admin" : "user";
+  const baseProfileData = {
+    user_id: userId,
+    email: normalizedEmail,
+    name: normalizedName,
+    role,
+    balance_micro_usd: 0,
+    max_concurrent_pods: 2,
+    low_balance_warned_at: null,
+  };
   try {
-    const created = await databases.createDocument(
-      APPWRITE_CONFIG.databaseId,
-      APPWRITE_CONFIG.collections.userProfiles,
-      ID.unique(),
-      {
-        user_id: userId,
-        email: normalizedEmail,
-        name: normalizedName,
-        role,
-        balance_micro_usd: 0,
-        max_concurrent_pods: 2,
-        low_balance_warned_at: null,
+    let created;
+    try {
+      created = await databases.createDocument(
+        APPWRITE_CONFIG.databaseId,
+        APPWRITE_CONFIG.collections.userProfiles,
+        ID.unique(),
+        {
+          ...baseProfileData,
+          compliance_accepted_at: new Date().toISOString(),
+        }
+      );
+    } catch (attrErr) {
+      const attrMsg =
+        attrErr instanceof Error ? attrErr.message.toLowerCase() : "";
+      if (attrMsg.includes("unknown attribute") || attrMsg.includes("compliance_accepted_at")) {
+        created = await databases.createDocument(
+          APPWRITE_CONFIG.databaseId,
+          APPWRITE_CONFIG.collections.userProfiles,
+          ID.unique(),
+          baseProfileData
+        );
+      } else {
+        throw attrErr;
       }
-    );
+    }
+
+    // Fire-and-forget new signup operator alert (dynamic import avoids circular dependency)
+    void import("@/lib/alerts")
+      .then(({ sendOperatorAlert }) =>
+        sendOperatorAlert({
+          category: "signup",
+          severity: "info",
+          icon: "👤",
+          title: "New User Signup",
+          subtitle: normalizedName || normalizedEmail || userId,
+          subtitleLabel: "Account",
+          message: `A new ${role} account was provisioned on the platform.`,
+          fields: {
+            Name: normalizedName || "—",
+            Email: normalizedEmail || "—",
+            "User ID": userId,
+            Role: role.toUpperCase(),
+          },
+          fieldsFirst: true,
+        })
+      )
+      .catch(() => {});
+
+    // Fire-and-forget welcome email to the newly registered user via Resend
+    if (normalizedEmail) {
+      void import("@/lib/email")
+        .then(({ sendWelcomeEmail }) =>
+          sendWelcomeEmail({
+            to: normalizedEmail,
+            name: normalizedName,
+          })
+        )
+        .catch(() => {});
+    }
+
     return created as unknown as UserProfileDoc;
   } catch (err) {
     // Handle concurrent first-login race conditions cleanly

@@ -23,6 +23,7 @@ import {
   Card,
   Input,
   Label,
+  Select,
 } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -254,18 +255,17 @@ export default function ApiKeysPage() {
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="keyExpiry">Expiration</Label>
-                    <select
+                    <Select
                       id="keyExpiry"
                       value={expiresIn}
                       onChange={(e) => setExpiresIn(e.target.value)}
-                      className="flex h-9 w-full rounded-lg border border-zinc-800 bg-zinc-950/90 px-3 py-1 text-sm text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
                     >
                       {EXPIRY_OPTIONS.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 </div>
                 <Button type="submit" size="sm" disabled={saving}>

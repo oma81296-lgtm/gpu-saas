@@ -4,8 +4,14 @@ import { z } from "zod";
 import { APPWRITE_CONFIG, BackupDoc, PodDoc, SshKeyDoc, VolumeDoc } from "@/lib/appwrite/config";
 import { createAdminAppwrite, requireAuth } from "@/lib/appwrite/server";
 import { handleApiError } from "@/lib/api-error";
+import { sendOperatorAlert } from "@/lib/alerts";
 import { usdToMicroUsd } from "@/lib/brand";
 import { decodeGpuId } from "@/lib/gpu-id";
+import {
+  generateEphemeralSshPublicKey,
+  getPlatformSshPublicKey,
+  withPlatformSshKey,
+} from "@/lib/pod-exec";
 import {
   assertAllowedWorkload,
   assertNotSanctionedCountry,
@@ -17,7 +23,9 @@ import {
   listLiumPods,
   rentPod,
 } from "@/lib/lium/client";
+import { getCuratedTemplates } from "@/lib/marketplace";
 import { buildMarketplaceNodes, getActivePricingRules } from "@/lib/pricing";
+import { toPublicPod } from "@/lib/public-docs";
 
 const launchPodSchema = z.object({
   executorId: z.string().min(1),
@@ -28,7 +36,9 @@ const launchPodSchema = z.object({
     .max(64)
     .regex(/^[a-zA-Z0-9._-]+$/, "Use letters, numbers, dots, underscores or hyphens"),
   gpuCount: z.number().int().min(1).max(16).optional(),
-  sshKeyIds: z.array(z.string().min(1)).min(1, "Select at least one SSH key"),
+  sshKeyIds: z
+    .array(z.string().min(1))
+    .min(1, "Select at least one SSH key to deploy a pod"),
   enableJupyter: z.boolean().optional().default(true),
   volumeId: z.string().optional(),
   enableVolumeEncryption: z.boolean().optional().default(false),
@@ -44,6 +54,7 @@ const launchPodSchema = z.object({
     ),
   // Either a curated template OR custom docker image
   templateId: z.string().optional(),
+  templateSlug: z.string().optional(),
   templateName: z.string().optional(),
   customDockerImage: z.string().trim().optional(),
   customEnvVars: z.record(z.string(), z.string()).optional(),
@@ -67,11 +78,32 @@ function parseImageAndTag(fullImage: string): { image: string; tag: string } {
 function mapLiumStatus(status: string): PodDoc["status"] {
   const s = (status || "").toLowerCase();
   if (s === "running" || s === "active" || s === "ready") return "running";
-  if (s === "starting" || s === "creating" || s === "pending" || s === "pulling")
+  if (
+    s === "starting" ||
+    s === "creating" ||
+    s === "pending" ||
+    s === "pulling" ||
+    s === "provisioning" ||
+    s === "booting" ||
+    s === "initializing" ||
+    s === "scheduled"
+  ) {
     return "starting";
+  }
   if (s === "stopping" || s === "terminating") return "stopping";
   if (s === "failed" || s === "error") return "failed";
-  return "stopped";
+  if (
+    s === "stopped" ||
+    s === "terminated" ||
+    s === "deleted" ||
+    s === "completed" ||
+    s === "cancelled" ||
+    s === "expired"
+  ) {
+    return "stopped";
+  }
+  // Treat unrecognized intermediate statuses as starting rather than prematurely marking stopped
+  return "starting";
 }
 
 export async function GET(req: NextRequest) {
@@ -141,7 +173,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({ pods });
+    return NextResponse.json({ pods: pods.map(toPublicPod) });
   } catch (err) {
     return handleApiError(err);
   }
@@ -201,6 +233,17 @@ export async function POST(req: NextRequest) {
     }
 
     const gpuCount = body.gpuCount || node.availableGpuCount;
+    if (gpuCount < node.minRentableGpuCount || gpuCount > node.availableGpuCount) {
+      return NextResponse.json(
+        {
+          error:
+            node.minRentableGpuCount === node.availableGpuCount
+              ? `This node is only available as a full-host rental (${node.availableGpuCount}x ${node.gpuModel}).`
+              : `GPU count must be between ${node.minRentableGpuCount} and ${node.availableGpuCount} for this node.`,
+        },
+        { status: 400 }
+      );
+    }
     const wholesaleHrMicro = usdToMicroUsd(node.wholesalePricePerGpuHr * gpuCount);
     const retailHrMicro = usdToMicroUsd(node.retailPricePerGpuHr * gpuCount);
 
@@ -217,23 +260,38 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Resolve user's SSH keys
-    const keyDocs = await Promise.all(
-      body.sshKeyIds.map(async (keyId) => {
-        const doc = (await databases.getDocument(
-          databaseId,
-          collections.sshKeys,
-          keyId
-        )) as unknown as SshKeyDoc;
-        if (doc.user_id !== ctx.userId) {
-          throw new Error("Unauthorized SSH key selection");
-        }
-        return doc.public_key;
-      })
-    );
+    // 4. Resolve user's SSH keys (or fall back to web-only ephemeral key + platform key)
+    const keyDocs =
+      body.sshKeyIds.length > 0
+        ? await Promise.all(
+            body.sshKeyIds.map(async (keyId) => {
+              const doc = (await databases.getDocument(
+                databaseId,
+                collections.sshKeys,
+                keyId
+              )) as unknown as SshKeyDoc;
+              if (doc.user_id !== ctx.userId) {
+                throw new Error("Unauthorized SSH key selection");
+              }
+              return doc.public_key;
+            })
+          )
+        : [getPlatformSshPublicKey() || generateEphemeralSshPublicKey()];
 
-    // 5. Resolve Lium template_id (either curated Lium UUID or temporary private template for custom Docker image)
+    // 5. Resolve upstream template_id (either curated template slug/id, raw UUID, or temporary private template for custom Docker image)
     let resolvedTemplateId = body.templateId || "";
+    if (!body.customDockerImage && (body.templateSlug || body.templateId)) {
+      const curatedTemplates = await getCuratedTemplates();
+      const matched = curatedTemplates.find(
+        (t) =>
+          (body.templateSlug && t.slug === body.templateSlug) ||
+          (body.templateId &&
+            (t.$id === body.templateId || t.slug === body.templateId))
+      );
+      if (matched) {
+        resolvedTemplateId = matched.lium_template_id;
+      }
+    }
     let customImageUsed: string | null = null;
 
     const needsTempTemplate =
@@ -302,23 +360,47 @@ export async function POST(req: NextRequest) {
     }
 
     // 6. Rent on Lium tagged with X-Customer-Ref: ctx.userId
-    const liumPod = await rentPod(node.id, ctx.userId, {
-      pod_name: body.podName,
-      template_id: resolvedTemplateId,
-      gpu_count: gpuCount,
-      volume_id: resolvedLiumVolumeId,
-      enable_volume_encryption: resolvedLiumVolumeId
-        ? body.enableVolumeEncryption
-        : undefined,
-      enable_backups: body.enableBackups,
-      backup_log_id: resolvedLiumBackupLogId,
-      restore_path: resolvedLiumBackupLogId
-        ? body.restorePath || "/root"
-        : undefined,
-      user_public_key: keyDocs,
-      enable_jupyter: body.enableJupyter,
-      expected_price_per_gpu_hour: node.wholesalePricePerGpuHr,
-    });
+    let liumPod;
+    try {
+      liumPod = await rentPod(node.id, ctx.userId, {
+        pod_name: body.podName,
+        template_id: resolvedTemplateId,
+        gpu_count: gpuCount,
+        volume_id: resolvedLiumVolumeId,
+        enable_volume_encryption: resolvedLiumVolumeId
+          ? body.enableVolumeEncryption
+          : undefined,
+        enable_backups: body.enableBackups,
+        backup_log_id: resolvedLiumBackupLogId,
+        restore_path: resolvedLiumBackupLogId
+          ? !body.restorePath || body.restorePath === "/root"
+            ? "/root/restored"
+            : body.restorePath
+          : undefined,
+        user_public_key: withPlatformSshKey(keyDocs),
+        enable_jupyter: body.enableJupyter,
+        expected_price_per_gpu_hour: node.wholesalePricePerGpuHr,
+      });
+    } catch (rentErr) {
+      const errMsg =
+        rentErr instanceof Error ? rentErr.message : "Unknown provisioning error";
+      void sendOperatorAlert({
+        category: "pod_fault",
+        severity: "critical",
+        icon: "🚨",
+        title: "Pod Provisioning Failed",
+        subtitle: `${body.podName} (${gpuCount}x ${node.gpuModel})`,
+        message: errMsg.slice(0, 600),
+        fields: {
+          User: ctx.email || ctx.userId,
+          GPU: `${gpuCount}x ${node.gpuModel}`,
+          "Node ID": node.id,
+          Template: body.templateName || customImageUsed || resolvedTemplateId,
+        },
+        fieldsFirst: true,
+      }).catch(() => {});
+      throw rentErr;
+    }
 
     const nowIso = new Date().toISOString();
     const savedPod = await databases.createDocument(
@@ -351,7 +433,10 @@ export async function POST(req: NextRequest) {
       }
     );
 
-    return NextResponse.json({ pod: savedPod }, { status: 201 });
+    return NextResponse.json(
+      { pod: toPublicPod(savedPod as unknown as PodDoc) },
+      { status: 201 }
+    );
   } catch (err) {
     return handleApiError(err);
   }

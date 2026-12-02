@@ -1,0 +1,32 @@
+---
+title: GPU Marketplace & Templates
+description: Browse live Secure-tier NVIDIA GPU inventory and launch one-click AI templates or custom Docker containers.
+---
+
+The [GPU Marketplace](/marketplace) displays live Secure-tier NVIDIA GPU inventory with real-time per-GPU and per-node hourly pricing, VRAM, CPU, RAM, free disk space, location, and reliability score.
+
+## Curated One-Click Templates
+
+VoltGPU ships ready-to-run templates so you can skip CUDA and driver setup:
+
+| Slug | Template | Category | Default Ports | Min VRAM |
+| :--- | :--- | :--- | :--- | :--- |
+| `pytorch-cuda13` | PyTorch 2.12 + CUDA 13.0 (DinD) | Base | `22, 8888` | 16 GB |
+| `pytorch-cuda128` | PyTorch 2.11 + CUDA 12.8 + JupyterLab | Notebook | `22, 8888` | 16 GB |
+| `cuda-devel` | NVIDIA CUDA 13.0 Devel (Ubuntu) | Base | `22` | 8 GB |
+| `vllm-openai` | vLLM OpenAI-Compatible Server | AI App | `22, 8000` | 24 GB |
+| `comfyui` | ComfyUI Studio | AI App | `22, 8188` | 16 GB |
+| `ollama` | Ollama LLM Runner | AI App | `22, 11434` | 16 GB |
+
+## Custom Docker Images
+
+You can deploy any public Docker image directly from the deploy drawer, REST API, or MCP server:
+
+- **Docker Image**: Specify `repo/image:tag` (defaults to `:latest` if omitted), e.g., `vllm/vllm-openai:latest`.
+- **Exposed Ports**: List container ports to map (e.g., `22`, `8000`, `7860`).
+- **Environment Variables**: Pass key-value pairs such as `HF_TOKEN` or `MODEL_NAME`.
+- **Startup Commands**: Provide an optional shell command (up to 2,000 characters) that runs automatically when the container starts.
+
+<Callout type="warn">
+  All custom images, startup commands, and workloads must comply with the [Acceptable Use & Export Control Policy](/aup). Prohibited workloads (such as crypto mining or unauthorized scanning) are blocked automatically.
+</Callout>

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ID } from "node-appwrite";
 import { z } from "zod";
-import { APPWRITE_CONFIG, PodDoc } from "@/lib/appwrite/config";
+import { APPWRITE_CONFIG, BackupDoc, PodDoc } from "@/lib/appwrite/config";
 import { AuthError, createAdminAppwrite, requireAuth } from "@/lib/appwrite/server";
 import { handleApiError } from "@/lib/api-error";
+import { toPublicBackup } from "@/lib/public-docs";
 import {
   createBackupConfig,
   deleteBackupConfig,
@@ -107,7 +108,10 @@ export async function POST(
       }
     );
 
-    return NextResponse.json({ backup: saved }, { status: 201 });
+    return NextResponse.json(
+      { backup: toPublicBackup(saved as unknown as BackupDoc) },
+      { status: 201 }
+    );
   } catch (err) {
     return handleApiError(err);
   }

@@ -9,23 +9,49 @@ export async function GET(req: NextRequest) {
     const ctx = await requireAuth(req);
     const { databases, users } = createAdminAppwrite();
 
-    const [activePodsRes, appwriteUser, identitiesRes, mfaFactors] =
-      await Promise.all([
-        databases.listDocuments(
+    const [
+      activePodsRes,
+      appwriteUser,
+      identitiesRes,
+      mfaFactors,
+      unreadSupportRes,
+      adminUnreadSupportRes,
+    ] = await Promise.all([
+      databases.listDocuments(
+        APPWRITE_CONFIG.databaseId,
+        APPWRITE_CONFIG.collections.pods,
+        [
+          Query.equal("user_id", ctx.userId),
+          Query.equal("status", ["starting", "running"]),
+          Query.limit(50),
+        ]
+      ),
+      users.get(ctx.userId).catch(() => null),
+      users
+        .listIdentities([Query.equal("userId", ctx.userId), Query.limit(20)])
+        .catch(() => ({ identities: [] })),
+      users.listMfaFactors(ctx.userId).catch(() => null),
+      databases
+        .listDocuments(
           APPWRITE_CONFIG.databaseId,
-          APPWRITE_CONFIG.collections.pods,
+          APPWRITE_CONFIG.collections.supportTickets,
           [
             Query.equal("user_id", ctx.userId),
-            Query.equal("status", ["starting", "running"]),
-            Query.limit(50),
+            Query.equal("unread_by_user", true),
+            Query.limit(1),
           ]
-        ),
-        users.get(ctx.userId).catch(() => null),
-        users
-          .listIdentities([Query.equal("userId", ctx.userId), Query.limit(20)])
-          .catch(() => ({ identities: [] })),
-        users.listMfaFactors(ctx.userId).catch(() => null),
-      ]);
+        )
+        .catch(() => ({ total: 0 })),
+      ctx.profile.role === "admin"
+        ? databases
+            .listDocuments(
+              APPWRITE_CONFIG.databaseId,
+              APPWRITE_CONFIG.collections.supportTickets,
+              [Query.equal("unread_by_admin", true), Query.limit(1)]
+            )
+            .catch(() => ({ total: 0 }))
+        : Promise.resolve({ total: 0 }),
+    ]);
 
     const activePods = activePodsRes.documents as unknown as PodDoc[];
     const burnRateHrMicroUsd = activePods.reduce(
@@ -57,6 +83,8 @@ export async function GET(req: NextRequest) {
         maxConcurrentPods: ctx.profile.max_concurrent_pods,
         activePodCount: activePods.length,
         burnRateHrMicroUsd,
+        unreadSupportCount: unreadSupportRes.total || 0,
+        adminUnreadSupportCount: adminUnreadSupportRes.total || 0,
         auth: {
           hasPassword,
           emailVerified: Boolean(appwriteUser?.emailVerification),

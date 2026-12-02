@@ -7,7 +7,16 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { Client, Databases, DatabasesIndexType as IndexType, ID, Permission, Role } from "node-appwrite";
+import {
+  Client,
+  Compression,
+  Databases,
+  DatabasesIndexType as IndexType,
+  ID,
+  Permission,
+  Role,
+  Storage,
+} from "node-appwrite";
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -40,6 +49,7 @@ if (!PROJECT_ID || !API_KEY) {
 
 const client = new Client().setEndpoint(ENDPOINT).setProject(PROJECT_ID).setKey(API_KEY);
 const databases = new Databases(client);
+const storage = new Storage(client);
 
 async function safe(label, fn) {
   try {
@@ -59,14 +69,49 @@ async function wait(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function ensureCollection(id, name, attributes, indexes = []) {
+async function ensureCollection(
+  id,
+  name,
+  attributes,
+  indexes = [],
+  options = {}
+) {
+  const documentSecurity = Boolean(options.documentSecurity);
+  const collectionPermissions = [
+    // Server-only access via API key; client talks through Next.js API routes
+    // (collections with documentSecurity: true also honor per-document read permissions for Realtime)
+    Permission.read(Role.label("admin")),
+  ];
+
   console.log(`\nCollection: ${id}`);
-  await safe(`create collection ${id}`, () =>
-    databases.createCollection(DATABASE_ID, id, name, [
-      // Server-only access via API key; client talks through Next.js API routes
-      Permission.read(Role.label("admin")),
-    ])
-  );
+  try {
+    await databases.createCollection(
+      DATABASE_ID,
+      id,
+      name,
+      collectionPermissions,
+      documentSecurity
+    );
+    console.log(`  [ok] create collection ${id}`);
+  } catch (err) {
+    if (err?.code === 409) {
+      console.log(`  [skip] create collection ${id} (already exists)`);
+      if (documentSecurity) {
+        await safe(`enable documentSecurity on ${id}`, () =>
+          databases.updateCollection(
+            DATABASE_ID,
+            id,
+            name,
+            collectionPermissions,
+            true
+          )
+        );
+      }
+    } else {
+      console.error(`  [err] create collection ${id}:`, err?.message || err);
+      throw err;
+    }
+  }
 
   for (const attr of attributes) {
     await safe(`attr ${id}.${attr.key}`, async () => {
@@ -181,6 +226,7 @@ async function main() {
       { key: "balance_micro_usd", type: "integer", required: false, default: 0 },
       { key: "max_concurrent_pods", type: "integer", required: false, default: 2 },
       { key: "low_balance_warned_at", type: "datetime", required: false },
+      { key: "compliance_accepted_at", type: "datetime", required: false },
     ],
     [{ key: "idx_user_id", type: IndexType.Unique, attributes: ["user_id"] }]
   );
@@ -354,7 +400,8 @@ async function main() {
     [
       { key: "idx_notif_active", type: IndexType.Key, attributes: ["active"] },
       { key: "idx_notif_target", type: IndexType.Key, attributes: ["target_user_id"] },
-    ]
+    ],
+    { documentSecurity: true }
   );
 
   await ensureCollection(
@@ -367,7 +414,10 @@ async function main() {
       { key: "min_reliability_score", type: "float", required: false, default: 90 },
       { key: "enabled", type: "boolean", required: false, default: true },
     ],
-    [{ key: "idx_pricing_scope", type: IndexType.Key, attributes: ["scope", "gpu_model"] }]
+    [
+      { key: "idx_pricing_scope", type: IndexType.Key, attributes: ["scope", "gpu_model"] },
+      { key: "idx_pricing_enabled", type: IndexType.Key, attributes: ["enabled"] },
+    ]
   );
 
   await ensureCollection(
@@ -414,9 +464,99 @@ async function main() {
       { key: "telegram_bot_token", type: "string", size: 255, required: false },
       { key: "telegram_chat_id", type: "string", size: 128, required: false },
       { key: "alert_email", type: "string", size: 255, required: false },
+      { key: "alert_support_tickets", type: "boolean", required: false, default: true },
+      { key: "alert_revenue_topups", type: "boolean", required: false, default: true },
+      { key: "alert_user_signups", type: "boolean", required: false, default: true },
+      { key: "alert_pod_faults", type: "boolean", required: false, default: true },
+      { key: "alert_daily_digest", type: "boolean", required: false, default: true },
     ],
     [{ key: "idx_settings_key", type: IndexType.Unique, attributes: ["key"] }]
   );
+
+  // 13. support_tickets
+  await ensureCollection(
+    "support_tickets",
+    "Support Tickets",
+    [
+      { key: "user_id", type: "string", size: 64, required: true },
+      { key: "user_email", type: "string", size: 255, required: false },
+      { key: "user_name", type: "string", size: 128, required: false },
+      { key: "subject", type: "string", size: 200, required: true },
+      { key: "category", type: "string", size: 32, required: true },
+      { key: "priority", type: "string", size: 16, required: true },
+      { key: "status", type: "string", size: 32, required: true },
+      { key: "related_pod_id", type: "string", size: 64, required: false },
+      { key: "assigned_admin_id", type: "string", size: 64, required: false },
+      { key: "last_message_at", type: "datetime", required: true },
+      { key: "last_message_preview", type: "string", size: 240, required: false },
+      { key: "unread_by_user", type: "boolean", required: true },
+      { key: "unread_by_admin", type: "boolean", required: true },
+    ],
+    [
+      { key: "idx_user_id", type: IndexType.Key, attributes: ["user_id"] },
+      { key: "idx_status", type: IndexType.Key, attributes: ["status"] },
+      { key: "idx_last_message_at", type: IndexType.Key, attributes: ["last_message_at"] },
+      { key: "idx_unread_user", type: IndexType.Key, attributes: ["user_id", "unread_by_user"] },
+      { key: "idx_unread_admin", type: IndexType.Key, attributes: ["unread_by_admin"] },
+    ]
+  );
+
+  // 14. support_messages
+  await ensureCollection(
+    "support_messages",
+    "Support Messages",
+    [
+      { key: "ticket_id", type: "string", size: 64, required: true },
+      { key: "sender_id", type: "string", size: 64, required: true },
+      { key: "sender_name", type: "string", size: 128, required: false },
+      { key: "sender_role", type: "string", size: 16, required: true },
+      { key: "body", type: "string", size: 10000, required: true },
+      { key: "is_internal_note", type: "boolean", required: true },
+      { key: "attachments_json", type: "string", size: 4000, required: false },
+    ],
+    [
+      { key: "idx_ticket_id", type: IndexType.Key, attributes: ["ticket_id"] },
+    ]
+  );
+
+  // Storage Bucket: support_attachments (server-only via Next.js API routes)
+  console.log("\nStorage Bucket: support_attachments");
+  try {
+    await safe("create bucket support_attachments", () =>
+      storage.createBucket({
+        bucketId: "support_attachments",
+        name: "Support Attachments",
+        permissions: [Permission.read(Role.label("admin"))],
+        fileSecurity: false,
+        enabled: true,
+        maximumFileSize: 10 * 1024 * 1024, // 10 MB
+        allowedFileExtensions: [
+          "png",
+          "jpg",
+          "jpeg",
+          "webp",
+          "gif",
+          "pdf",
+          "txt",
+          "log",
+          "json",
+          "csv",
+          "md",
+        ],
+        compression: Compression.None,
+        encryption: true,
+        antivirus: true,
+      })
+    );
+  } catch (err) {
+    if (err?.code === 401) {
+      console.warn(
+        "  [warn] Skipping support_attachments bucket (add Storage scopes buckets.write/files.read/files.write to APPWRITE_API_KEY and re-run)."
+      );
+    } else {
+      throw err;
+    }
+  }
 
   console.log("\nSeeding defaults...");
   await wait(1500);
@@ -517,6 +657,20 @@ async function main() {
       min_vram_gb: 16,
       enabled: true,
       sort_order: 6,
+    },
+    {
+      id: "tpl_unsloth_studio",
+      slug: "unsloth-studio",
+      name: "Unsloth Studio (LLM Fine-Tuning)",
+      category: "ai_app",
+      description:
+        "2x faster LLM fine-tuning with Unsloth Studio Web UI on port 8000 and pre-loaded JupyterLab notebooks on port 8888.",
+      lium_template_id: "custom:unsloth/unsloth:latest",
+      docker_image: "unsloth/unsloth:latest",
+      default_ports: "22,8000,8888",
+      min_vram_gb: 16,
+      enabled: true,
+      sort_order: 7,
     },
   ];
 

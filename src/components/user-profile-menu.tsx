@@ -7,16 +7,17 @@ import { toast } from "sonner";
 import {
   ChevronDown,
   Copy,
-  KeyRound,
   LogOut,
+  Moon,
   Server,
   ShieldCheck,
+  Sun,
   Wallet,
 } from "lucide-react";
 import { APPWRITE_CONFIG } from "@/lib/appwrite/config";
 import { formatMicroUsd } from "@/lib/brand";
-import { GitHubIcon, GoogleIcon } from "./auth/oauth-buttons";
 import { useAuth } from "./auth-provider";
+import { useTheme } from "./theme-provider";
 import { Badge, Button } from "./ui/primitives";
 import { Skeleton } from "./ui/skeleton";
 
@@ -40,6 +41,8 @@ function getAvatarUrl(name?: string, email?: string): string | null {
 export function UserProfileMenu() {
   const router = useRouter();
   const { user, loading, logout } = useAuth();
+  const { theme, toggleTheme } = useTheme();
+  const isDark = theme === "dark";
   const [open, setOpen] = useState(false);
   const [imgError, setImgError] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -192,35 +195,6 @@ export function UserProfileMenu() {
             </button>
           </div>
 
-          {/* Connected Sign-In Methods */}
-          {user.auth && (
-            <div className="border-t border-zinc-800/80 pt-2 px-1 space-y-1.5">
-              <p className="px-1.5 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                Connected Accounts
-              </p>
-              <div className="flex flex-wrap items-center gap-1.5 px-1.5">
-                {user.auth.hasPassword && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 text-[11px] text-zinc-300">
-                    <KeyRound className="h-3 w-3 text-emerald-400" />
-                    Email
-                  </span>
-                )}
-                {user.auth.identities.some((i) => i.provider === "github") && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 text-[11px] text-zinc-300">
-                    <GitHubIcon className="h-3 w-3" />
-                    GitHub
-                  </span>
-                )}
-                {user.auth.identities.some((i) => i.provider === "google") && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 text-[11px] text-zinc-300">
-                    <GoogleIcon className="h-3 w-3" />
-                    Google
-                  </span>
-                )}
-              </div>
-            </div>
-          )}
-
           {/* Account & Sign Out */}
           <div className="border-t border-zinc-800/80 pt-1.5 space-y-0.5">
             <Link
@@ -231,6 +205,24 @@ export function UserProfileMenu() {
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
               Account &amp; Security
             </Link>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={toggleTheme}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs text-zinc-300 hover:bg-zinc-900 hover:text-white transition-colors cursor-pointer"
+            >
+              {isDark ? (
+                <>
+                  <Sun className="h-3.5 w-3.5 text-amber-400" />
+                  Light Mode
+                </>
+              ) : (
+                <>
+                  <Moon className="h-3.5 w-3.5 text-emerald-400" />
+                  Dark Mode
+                </>
+              )}
+            </button>
             <button
               type="button"
               onClick={async () => {

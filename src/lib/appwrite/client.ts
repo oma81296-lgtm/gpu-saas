@@ -1,9 +1,10 @@
 "use client";
 
-import { Account, Client } from "appwrite";
+import { Account, Client, Realtime } from "appwrite";
 import { APPWRITE_CONFIG } from "./config";
 
 let browserClient: Client | null = null;
+let browserRealtime: Realtime | null = null;
 
 export function getBrowserAppwriteClient(): Client {
   if (!browserClient) {
@@ -12,6 +13,13 @@ export function getBrowserAppwriteClient(): Client {
       .setProject(APPWRITE_CONFIG.projectId);
   }
   return browserClient;
+}
+
+export function getBrowserRealtime(): Realtime {
+  if (!browserRealtime) {
+    browserRealtime = new Realtime(getBrowserAppwriteClient());
+  }
+  return browserRealtime;
 }
 
 export function getBrowserAccount(): Account {

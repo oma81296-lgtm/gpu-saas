@@ -3,6 +3,18 @@
  * Derived from https://lium.io/api/openapi.json and https://docs.lium.io
  */
 
+export interface LiumScheduledNotice {
+  starting_at: string;
+  expiring_at: string;
+  permanent_removal?: boolean;
+}
+
+export interface LiumExecutorDetail {
+  id: string;
+  removal_at?: string | null;
+  scheduled_notice?: LiumScheduledNotice | null;
+}
+
 export interface LiumPublicNode {
   id: string;
   gpu_model?: string;
@@ -34,6 +46,8 @@ export interface LiumPublicNode {
   cuda_driver?: string;
   gpu_interconnect?: "nvlink" | "pcie" | null;
   last_verified_at?: string | null;
+  removal_at?: string | null;
+  scheduled_notice?: LiumScheduledNotice | null;
   rent_url: string;
 }
 
@@ -68,6 +82,11 @@ export interface MarketplaceGpuNode {
   markupPercent: number;
 }
 
+export type PublicMarketplaceGpuNode = Omit<
+  MarketplaceGpuNode,
+  "wholesalePricePerGpuHr" | "markupPercent"
+>;
+
 export interface LiumRentPodRequest {
   pod_name: string;
   template_id?: string;
@@ -100,14 +119,19 @@ export interface LiumBackupConfig {
 
 export interface LiumBackupLog {
   id: string;
+  backup_log_id?: string;
+  backup_id?: string;
   pod_id?: string;
   pod_name?: string;
   name?: string;
   description?: string | null;
   backup_path?: string;
   status?: string;
-  size_bytes?: number;
-  file_size_bytes?: number;
+  size_bytes?: number | null;
+  file_size_bytes?: number | null;
+  total_bytes?: number | null;
+  processed_bytes?: number | null;
+  s3_content_length?: number | null;
   created_at?: string;
   completed_at?: string | null;
   expires_at?: string | null;

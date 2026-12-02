@@ -3,6 +3,7 @@ import type {
   LiumBackupConfig,
   LiumBackupLog,
   LiumCreateTemplateRequest,
+  LiumExecutorDetail,
   LiumPartnerRentalsResponse,
   LiumPod,
   LiumPublicNodesResponse,
@@ -50,7 +51,7 @@ function getLiumApiKey(): string {
   const key = process.env.LIUM_API_KEY;
   if (!key || key === "sk_your_lium_api_key_here") {
     throw new LiumApiError(
-      "LIUM_API_KEY is not configured on the server.",
+      "Upstream compute provider API key is not configured on the server.",
       503,
       { code: "lium_not_configured" }
     );
@@ -100,7 +101,7 @@ async function liumFetch<T>(
     const msg =
       errObj.message ||
       (typeof json?.message === "string" ? json.message : null) ||
-      `Lium API error (${res.status})`;
+      `Upstream compute API error (${res.status})`;
     throw new LiumApiError(msg, res.status, {
       code: errObj.code,
       hint: errObj.hint,
@@ -126,9 +127,50 @@ export async function fetchPublicNodes(
     return cachedNodes.data;
   }
 
-  const data = await liumFetch<LiumPublicNodesResponse>("/public/v1/nodes", {
-    requireAuth: false,
-  });
+  const publicNodesPromise = liumFetch<LiumPublicNodesResponse>(
+    "/public/v1/nodes",
+    { requireAuth: false }
+  );
+
+  // Enrich with authenticated /executors metadata (removal_at, scheduled_notice)
+  // so nodes scheduled for removal or maintenance can be filtered out server-side.
+  const executorsPromise = isLiumConfigured()
+    ? liumFetch<LiumExecutorDetail[] | { executors?: LiumExecutorDetail[] }>(
+        "/executors?size=1000"
+      ).catch(() => null)
+    : Promise.resolve(null);
+
+  const [data, executorsRaw] = await Promise.all([
+    publicNodesPromise,
+    executorsPromise,
+  ]);
+
+  const executorList = Array.isArray(executorsRaw)
+    ? executorsRaw
+    : executorsRaw?.executors || [];
+
+  if (executorList.length > 0 && Array.isArray(data.nodes)) {
+    const removalMetaById = new Map<
+      string,
+      Pick<LiumExecutorDetail, "removal_at" | "scheduled_notice">
+    >();
+    for (const ex of executorList) {
+      if (ex?.id && (ex.removal_at || ex.scheduled_notice)) {
+        removalMetaById.set(ex.id, {
+          removal_at: ex.removal_at ?? null,
+          scheduled_notice: ex.scheduled_notice ?? null,
+        });
+      }
+    }
+
+    if (removalMetaById.size > 0) {
+      data.nodes = data.nodes.map((node) => {
+        const meta = removalMetaById.get(node.id);
+        return meta ? { ...node, ...meta } : node;
+      });
+    }
+  }
+
   cachedNodes = { data, fetchedAt: now };
   return data;
 }
@@ -146,13 +188,63 @@ export async function rentPod(
   customerUserId: string,
   payload: LiumRentPodRequest
 ): Promise<LiumPod> {
-  return liumFetch<LiumPod>(`/executors/${encodeURIComponent(executorUuid)}/rent`, {
+  const raw = await liumFetch<
+    Partial<LiumPod> & {
+      pod_id?: string;
+      success?: boolean;
+      pod?: Partial<LiumPod> & { pod_id?: string };
+    }
+  >(`/executors/${encodeURIComponent(executorUuid)}/rent`, {
     method: "POST",
     headers: {
       "X-Customer-Ref": sanitizeCustomerRef(customerUserId),
     },
     body: payload,
   });
+
+  // Lium's rent endpoint returns { success: true, pod_id: "..." } rather than a full LiumPod with `id`.
+  const resolvedId =
+    raw?.id || raw?.pod_id || raw?.pod?.id || raw?.pod?.pod_id || null;
+
+  if (resolvedId) {
+    // If the response already includes full pod fields, normalize `id` and return.
+    if (raw?.status && raw?.id) {
+      return raw as LiumPod;
+    }
+    try {
+      const fullPod = await getLiumPod(String(resolvedId));
+      if (fullPod?.id) {
+        return fullPod;
+      }
+    } catch {
+      // Pod may take a moment to appear on GET /pods/{id}; return minimal normalized record.
+    }
+    return {
+      ...(raw?.pod || {}),
+      ...raw,
+      id: String(resolvedId),
+      pod_name: raw?.pod_name || payload.pod_name,
+      executor_id: raw?.executor_id || executorUuid,
+      status: raw?.status || "PENDING",
+    } as LiumPod;
+  }
+
+  // Fallback: locate the newly created pod by name + executor_id
+  const pods = await listLiumPods();
+  const match = pods.find(
+    (p) =>
+      p.pod_name === payload.pod_name &&
+      (!p.executor_id || p.executor_id === executorUuid)
+  );
+  if (match?.id) {
+    return match;
+  }
+
+  throw new LiumApiError(
+    `Lium rent succeeded but no pod_id was returned for "${payload.pod_name}"`,
+    502,
+    { code: "missing_pod_id" }
+  );
 }
 
 export async function createTemporaryTemplate(
@@ -190,6 +282,7 @@ export async function getLiumPod(podId: string): Promise<LiumPod> {
 export async function rebootLiumPod(podId: string): Promise<unknown> {
   return liumFetch(`/pods/${encodeURIComponent(podId)}/reboot`, {
     method: "POST",
+    body: {},
   });
 }
 
@@ -351,10 +444,37 @@ export async function triggerPodBackup(
   podId: string,
   payload?: { name?: string; description?: string }
 ): Promise<LiumBackupLog> {
-  return liumFetch<LiumBackupLog>(`/pods/${encodeURIComponent(podId)}/backup`, {
+  const raw = await liumFetch<
+    Partial<LiumBackupLog> & {
+      backup_log_id?: string;
+      backup_id?: string;
+      log_id?: string;
+    }
+  >(`/pods/${encodeURIComponent(podId)}/backup`, {
     method: "POST",
     body: payload || {},
   });
+
+  const resolvedId =
+    raw?.id || raw?.backup_log_id || raw?.backup_id || raw?.log_id || null;
+  if (resolvedId) {
+    return { ...raw, id: String(resolvedId) } as LiumBackupLog;
+  }
+
+  // Fallback: locate the newly created backup log by pod_id + name
+  try {
+    const logs = await listAllBackupLogs();
+    const match = logs.find(
+      (l) =>
+        l.pod_id === podId &&
+        (!payload?.name || l.name === payload.name)
+    );
+    if (match?.id) return match;
+  } catch {
+    // Non-fatal; caller falls back to pending-* and list/sync reconciles it
+  }
+
+  return raw as LiumBackupLog;
 }
 
 export async function listAllBackupLogs(): Promise<LiumBackupLog[]> {

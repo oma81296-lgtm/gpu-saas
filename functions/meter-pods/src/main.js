@@ -14,11 +14,29 @@ export default async ({ res, log, error }) => {
     return res.json({ ok: false, error: "Misconfigured function env" }, 500);
   }
 
-  const response = await fetch(`${baseUrl}/api/internal/meter`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${secret}` },
-  });
-  const body = await response.json();
-  log(`Meter cycle (${response.status}): ${JSON.stringify(body)}`);
-  return res.json(body, response.status);
+  try {
+    const response = await fetch(`${baseUrl}/api/internal/meter`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${secret}` },
+      signal: AbortSignal.timeout(25_000),
+    });
+    const rawText = await response.text();
+    let body;
+    try {
+      body = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      body = { ok: false, status: response.status, raw: rawText.slice(0, 300) };
+    }
+
+    if (!response.ok) {
+      error(`Meter cycle failed (${response.status}): ${JSON.stringify(body)}`);
+    } else {
+      log(`Meter cycle (${response.status}): ${JSON.stringify(body)}`);
+    }
+    return res.json(body, response.status);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    error(`Meter cycle request error: ${message}`);
+    return res.json({ ok: false, error: message }, 502);
+  }
 };

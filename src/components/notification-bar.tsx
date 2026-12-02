@@ -1,7 +1,10 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import type { RealtimeSubscription } from "appwrite";
+import { toast } from "sonner";
 import {
   AlertTriangle,
   ArrowRight,
@@ -12,7 +15,11 @@ import {
   OctagonAlert,
   X,
 } from "lucide-react";
-import type { NotificationDoc } from "@/lib/appwrite/config";
+import { APPWRITE_CONFIG, type NotificationDoc } from "@/lib/appwrite/config";
+import {
+  getBrowserRealtime,
+  isAppwriteClientConfigured,
+} from "@/lib/appwrite/client";
 import { useAuth } from "./auth-provider";
 
 const DISMISSED_KEY = "voltgpu-dismissed-notifications";
@@ -65,13 +72,16 @@ const SEVERITY_STYLES: Record<
 
 export function NotificationBar() {
   const { user, loading: authLoading, authFetch } = useAuth();
+  const router = useRouter();
+  const userId = user?.userId || null;
   const [notifications, setNotifications] = useState<NotificationDoc[]>([]);
   const [dismissed, setDismissed] = useState<Set<string>>(() => loadDismissedIds());
   const [index, setIndex] = useState(0);
+  const seenRealtimeIdsRef = useRef<Set<string>>(new Set());
 
   const fetchNotifications = useCallback(async () => {
     try {
-      const res = user
+      const res = userId
         ? await authFetch("/api/notifications")
         : await fetch("/api/notifications");
       if (!res.ok) return;
@@ -80,7 +90,7 @@ export function NotificationBar() {
     } catch {
       // ignore transient network failures
     }
-  }, [user, authFetch]);
+  }, [userId, authFetch]);
 
   useEffect(() => {
     if (authLoading) return;
@@ -93,6 +103,105 @@ export function NotificationBar() {
       window.removeEventListener("voltgpu:notifications-updated", onCustomRefresh);
     };
   }, [authLoading, fetchNotifications]);
+
+  // Realtime WebSocket subscription via Appwrite Realtime (zero Next.js server load)
+  useEffect(() => {
+    if (authLoading || !userId || !isAppwriteClientConfigured()) return;
+
+    let cancelled = false;
+    let subscription: RealtimeSubscription | null = null;
+    const channel = `databases.${APPWRITE_CONFIG.databaseId}.collections.${APPWRITE_CONFIG.collections.notifications}.documents`;
+
+    const isRelevantToUser = (doc: NotificationDoc) => {
+      if (doc.target_user_id && doc.target_user_id !== userId) return false;
+      if (doc.expires_at && new Date(doc.expires_at).getTime() <= Date.now()) {
+        return false;
+      }
+      return true;
+    };
+
+    const connect = async () => {
+      try {
+        const realtime = getBrowserRealtime();
+        const sub = await realtime.subscribe<NotificationDoc>(
+          channel,
+          (event) => {
+            if (cancelled || !event.payload?.$id) return;
+            const doc = event.payload;
+            const isDelete = event.events.some((e) => e.endsWith(".delete"));
+            const isCreate = event.events.some((e) => e.endsWith(".create"));
+            const isUpdate = event.events.some((e) => e.endsWith(".update"));
+
+            if (isDelete || !doc.active || !isRelevantToUser(doc)) {
+              setNotifications((prev) => prev.filter((n) => n.$id !== doc.$id));
+              return;
+            }
+
+            if (isUpdate) {
+              setNotifications((prev) =>
+                prev.some((n) => n.$id === doc.$id)
+                  ? prev.map((n) => (n.$id === doc.$id ? doc : n))
+                  : [doc, ...prev]
+              );
+              return;
+            }
+
+            if (!isCreate) return;
+            if (seenRealtimeIdsRef.current.has(doc.$id)) return;
+            seenRealtimeIdsRef.current.add(doc.$id);
+
+            setNotifications((prev) => {
+              if (prev.some((n) => n.$id === doc.$id)) return prev;
+              return [doc, ...prev];
+            });
+            setIndex(0);
+
+            if (doc.action_url?.startsWith("/support")) {
+              const match = doc.action_url.match(/ticket=([^&]+)/);
+              const ticketId = match ? decodeURIComponent(match[1]) : "";
+              toast.success(doc.title, {
+                description: doc.message,
+                duration: 8000,
+                action: ticketId
+                  ? {
+                      label: doc.action_label || "View Ticket",
+                      onClick: () =>
+                        router.push(
+                          `/support?ticket=${encodeURIComponent(ticketId)}`
+                        ),
+                    }
+                  : undefined,
+              });
+
+              window.dispatchEvent(new Event("voltgpu:support-updated"));
+              window.dispatchEvent(
+                new CustomEvent("voltgpu:support-reply", {
+                  detail: { ticketId },
+                })
+              );
+            }
+          }
+        );
+
+        if (cancelled) {
+          void sub.unsubscribe().catch(() => {});
+        } else {
+          subscription = sub;
+        }
+      } catch {
+        // Fallback 60s polling remains active if WebSocket is unavailable
+      }
+    };
+
+    void connect();
+
+    return () => {
+      cancelled = true;
+      if (subscription) {
+        void subscription.unsubscribe().catch(() => {});
+      }
+    };
+  }, [authLoading, userId, router]);
 
   const visible = notifications.filter(
     (n) => !n.dismissible || !dismissed.has(n.$id)

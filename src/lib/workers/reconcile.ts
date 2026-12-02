@@ -9,7 +9,7 @@ import {
   getMasterAccount,
   getPartnerRentals,
 } from "../lium/client";
-import { getActivePricingRules } from "../pricing";
+import { getActivePricingRules, getGlobalMarkupPercent } from "../pricing";
 
 export async function runReconciliationCycle() {
   const { databases } = createAdminAppwrite();
@@ -90,8 +90,7 @@ export async function runReconciliationCycle() {
       databases.listDocuments(databaseId, collections.volumes, [Query.limit(200)]),
     ]);
 
-    const globalMarkup =
-      rules.find((r) => r.scope === "global")?.markup_percent ?? 20;
+    const globalMarkup = getGlobalMarkupPercent(rules);
     const volByLiumId = new Map(
       (volDocsRes.documents as unknown as VolumeDoc[]).map((v) => [
         v.lium_volume_id,

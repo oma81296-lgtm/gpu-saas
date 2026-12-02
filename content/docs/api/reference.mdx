@@ -1,0 +1,80 @@
+---
+title: REST API Reference
+description: HTTP endpoints for GPUs, pods, remote execution, volumes, backups, SSH keys, usage, and billing.
+---
+
+All endpoints below are served from your VoltGPU deployment base URL (`https://<your-voltgpu-domain>`). Authenticated endpoints expect `Authorization: Bearer vgpu_live_...`.
+
+## Account & Inventory
+
+| Method | Endpoint | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/me` | Required | Current user profile, credit balance, hourly burn rate, and quota. |
+| `GET` | `/api/gpus` | Public | Live Secure-tier GPU nodes with opaque `id` and retail hourly pricing. Pass `?refresh=1` to bypass cache. |
+| `GET` | `/api/templates` | Public | Curated one-click AI templates. |
+
+## Pods
+
+| Method | Endpoint | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/pods` | Required | List your pods (syncs live status, SSH command, Jupyter URL, and ports). |
+| `POST` | `/api/pods` | Required | Launch a new GPU pod. |
+| `GET` | `/api/pods/:id` | Required | Fetch live details for a single pod. |
+| `DELETE` | `/api/pods/:id` | Required | Terminate a pod and settle final per-second billing. |
+| `POST` | `/api/pods/:id/exec` | Required | Execute a shell command inside a running pod. |
+| `POST` | `/api/pods/:id/reboot` | Required | Reboot a running pod container. |
+| `POST` | `/api/pods/:id/reset-gpu` | Required | Reset GPU(s) on a running pod. |
+| `POST` | `/api/pods/:id/backup` | Required | Trigger a backup snapshot of a running pod. |
+| `POST` | `/api/pods/:id/restore` | Required | Restore a backup onto a pod. |
+
+### Example: Launch a Pod
+
+```bash
+curl -X POST https://<your-voltgpu-domain>/api/pods \
+  -H "Authorization: Bearer vgpu_live_your_api_key_here" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "executorId": "<id-from-get-api-gpus>",
+    "podName": "train-run-1",
+    "gpuCount": 1,
+    "sshKeyIds": ["<ssh-key-id>"],
+    "templateId": "pytorch-cuda13",
+    "enableJupyter": true
+  }'
+```
+
+### Example: Run a Command Inside a Pod
+
+```bash
+curl -X POST https://<your-voltgpu-domain>/api/pods/<pod-id>/exec \
+  -H "Authorization: Bearer vgpu_live_your_api_key_here" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "command": "nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv",
+    "timeoutSec": 30
+  }'
+```
+
+## Storage & Backups
+
+| Method | Endpoint | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/volumes` | Required | List active persistent volumes and storage pricing. |
+| `POST` | `/api/volumes` | Required | Create a persistent volume (`{ "name": "models-cache", "description": "..." }`). |
+| `DELETE` | `/api/volumes/:id` | Required | Delete a persistent volume. |
+| `GET` | `/api/backups` | Required | List pod backup snapshots. |
+| `DELETE` | `/api/backups/:id` | Required | Delete a backup snapshot. |
+
+## Keys, Usage & Billing
+
+| Method | Endpoint | Auth | Description |
+| :--- | :--- | :--- | :--- |
+| `GET` | `/api/ssh-keys` | Required | List saved OpenSSH public keys. |
+| `POST` | `/api/ssh-keys` | Required | Upload an OpenSSH key (`{ "name": "laptop", "publicKey": "ssh-ed25519 ..." }`). |
+| `DELETE` | `/api/ssh-keys/:id` | Required | Remove an SSH key. |
+| `GET` | `/api/api-keys` | Required | List API keys (prefixes & metadata only). |
+| `POST` | `/api/api-keys` | Required | Generate a new `vgpu_live_` API key. |
+| `DELETE` | `/api/api-keys/:id` | Required | Revoke an API key. |
+| `GET` | `/api/usage` | Required | Retrieve pod usage and live telemetry. |
+| `GET` | `/api/billing` | Required | Retrieve credit balance and ledger transaction history. |
+| `POST` | `/api/billing/checkout` | Required | Create a credit top-up checkout session (`{ "packId": "pack_25" }`). |

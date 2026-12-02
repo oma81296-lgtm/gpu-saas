@@ -7,6 +7,7 @@ import { createCreemCheckout } from "@/lib/creem";
 
 const checkoutSchema = z.object({
   packId: z.enum(["pack_10", "pack_25", "pack_50", "pack_100"]),
+  mode: z.enum(["overlay", "hosted"]).optional().default("overlay"),
 });
 
 export async function POST(req: NextRequest) {
@@ -19,6 +20,7 @@ export async function POST(req: NextRequest) {
       packId: body.packId,
       userId: ctx.userId,
       email: ctx.email,
+      mode: body.mode,
     });
 
     return NextResponse.json(session);

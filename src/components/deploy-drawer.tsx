@@ -5,21 +5,24 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ArchiveRestore, Container, HardDrive, KeyRound, Rocket, Sparkles, X } from "lucide-react";
-import type { BackupDoc, CuratedTemplateDoc, SshKeyDoc, VolumeDoc } from "@/lib/appwrite/config";
+import type { BackupDoc, SshKeyDoc, VolumeDoc } from "@/lib/appwrite/config";
+import type { PublicCuratedTemplateDoc } from "@/lib/public-docs";
 import type { MarketplaceGpuNode } from "@/lib/lium/types";
 import { formatMicroUsd, formatUsd, usdToMicroUsd } from "@/lib/brand";
 import { useAuth } from "./auth-provider";
+import { useTopUp } from "./topup-provider";
 import { Badge, Button, Input, Label, Select, Textarea } from "./ui/primitives";
 
 interface DeployDrawerProps {
   node: MarketplaceGpuNode | null;
-  templates: CuratedTemplateDoc[];
+  templates: PublicCuratedTemplateDoc[];
   onClose: () => void;
 }
 
 export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
   const router = useRouter();
   const { user, authFetch, refreshProfile } = useAuth();
+  const { openTopUpModal } = useTopUp();
 
   const [mode, setMode] = useState<"curated" | "custom">("curated");
   const [podName, setPodName] = useState("");
@@ -39,7 +42,7 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
   const [enableBackups, setEnableBackups] = useState(false);
   const [backups, setBackups] = useState<BackupDoc[]>([]);
   const [selectedBackupId, setSelectedBackupId] = useState("");
-  const [restorePath, setRestorePath] = useState("/root");
+  const [restorePath, setRestorePath] = useState("/root/restored");
   const [launching, setLaunching] = useState(false);
 
   useEffect(() => {
@@ -106,14 +109,15 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
       router.push("/login");
       return;
     }
-    if (selectedKeyIds.length === 0) {
-      toast.error("Add and select an SSH key first.");
-      return;
-    }
 
     setLaunching(true);
     try {
       const ports = customPorts
+        .split(",")
+        .map((p) => parseInt(p.trim(), 10))
+        .filter((n) => Number.isInteger(n) && n > 0 && n <= 65535);
+
+      const curatedPorts = (selectedTemplate?.default_ports || "")
         .split(",")
         .map((p) => parseInt(p.trim(), 10))
         .filter((n) => Number.isInteger(n) && n > 0 && n <= 65535);
@@ -133,8 +137,9 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
               enableBackups,
               backupId: selectedBackupId || undefined,
               restorePath: selectedBackupId ? restorePath : undefined,
-              templateId: selectedTemplate?.lium_template_id,
+              templateSlug: selectedTemplate?.slug,
               templateName: selectedTemplate?.name,
+              customPorts: curatedPorts.length > 0 ? curatedPorts : undefined,
             }
           : {
               executorId: node.id,
@@ -357,11 +362,12 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
                 Sign in to select your saved SSH keys and deploy.
               </p>
             ) : sshKeys.length === 0 ? (
-              <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-                You don&apos;t have any SSH keys saved yet.{" "}
+              <div className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-3 text-xs text-cyan-200">
+                No saved SSH keys — pod will launch in web-only mode (JupyterLab &amp; exposed HTTP ports).{" "}
                 <Link href="/ssh-keys" className="underline font-medium">
-                  Add an SSH key first →
-                </Link>
+                  Add an SSH key
+                </Link>{" "}
+                anytime for direct terminal SSH.
               </div>
             ) : (
               <div className="space-y-1.5">
@@ -531,16 +537,28 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
               Cancel
             </Button>
             {user && !hasEnoughCredits ? (
-              <Link href="/billing" className="flex-1">
-                <Button type="button" className="w-full">
-                  Top Up Credits
-                </Button>
-              </Link>
+              <Button
+                type="button"
+                className="flex-1"
+                onClick={() =>
+                  openTopUpModal({
+                    minRecommendedMicroUsd: Math.max(
+                      0,
+                      minBufferMicro - user.balanceMicroUsd
+                    ),
+                    reason: `Add at least ${formatMicroUsd(
+                      Math.max(0, minBufferMicro - user.balanceMicroUsd)
+                    )} to deploy ${gpuCount}x ${node.gpuModel}. Your pod configuration stays open.`,
+                  })
+                }
+              >
+                Top Up Credits
+              </Button>
             ) : (
               <Button
                 type="submit"
                 className="flex-1"
-                disabled={launching || (Boolean(user) && sshKeys.length === 0)}
+                disabled={launching}
               >
                 <Rocket className="h-4 w-4" />
                 {!user

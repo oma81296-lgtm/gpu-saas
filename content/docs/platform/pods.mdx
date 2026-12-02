@@ -1,0 +1,36 @@
+---
+title: Managing Pods
+description: Understand the pod lifecycle, remote execution, GPU resets, reboots, and clean termination.
+---
+
+A **Pod** is an isolated GPU container running on a dedicated Secure-tier node. Manage all active and historical pods from [My Pods](/pods).
+
+## Pod Lifecycle States
+
+| Status | Meaning |
+| :--- | :--- |
+| `starting` | Node is allocated and the container image is pulling or initializing. |
+| `running` | Pod is active; SSH, JupyterLab, and mapped HTTP ports are reachable. |
+| `stopping` | Termination has been requested and final billing settlement is in progress. |
+| `stopped` | Pod is terminated and per-second billing has stopped. |
+| `failed` / `fault_closed` | Container failed to start or the underlying host experienced a fault. |
+
+## Day-2 Pod Controls
+
+- **Remote Command Execution (`exec`)**: Run shell commands directly inside a running pod without opening a local terminal (available via the REST API `POST /api/pods/:id/exec` and MCP tool `exec_in_pod`). For long-running services, start them in the background:
+
+```bash
+nohup python server.py > /tmp/server.log 2>&1 &
+```
+
+- **Reboot Pod**: Restart the container without terminating the pod or losing its IP and port mappings (`POST /api/pods/:id/reboot` or MCP `reboot_pod`). Wait 15–30 seconds before reconnecting.
+- **Reset GPU**: Recover from CUDA hangs or stuck VRAM states without redeploying the container (`POST /api/pods/:id/reset-gpu` or MCP `reset_pod_gpu`). You can reset all GPUs or pass specific GPU indices.
+- **Live Telemetry**: Inspect live GPU utilization and VRAM usage on the [Usage](/usage) page or via MCP `get_pod_utilization`.
+
+## Terminating Pods
+
+Stopping a pod permanently destroys ephemeral container storage and immediately halts per-second billing.
+
+<Callout type="tip">
+  Need to keep model weights or checkpoints before stopping? Either mount a [Persistent Volume](/docs/platform/storage-and-backups#persistent-volumes) at launch or trigger a [Pod Backup](/docs/platform/storage-and-backups#pod-backups--restore) before terminating.
+</Callout>

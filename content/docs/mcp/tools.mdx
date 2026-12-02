@@ -1,0 +1,53 @@
+---
+title: MCP Tool Reference
+description: Complete reference of all 19 tools exposed by the VoltGPU Remote MCP Server.
+---
+
+The VoltGPU MCP server exposes **19 tools** covering GPU discovery, pricing quotes, pod lifecycle, zero-terminal remote execution, billing top-ups, persistent volumes, and backups.
+
+## Account & Billing
+
+| Tool | Description | Key Parameters |
+| :--- | :--- | :--- |
+| `get_balance` | Check credit balance, active pod count, hourly burn rate, and estimated runway. | *(none)* |
+| `create_topup_link` | Generate a checkout URL to add prepaid credits (`$10`–`$100`). | `pack_id` (`pack_10`, `pack_25`, `pack_50`, `pack_100`) |
+
+## GPU Discovery & Pricing
+
+| Tool | Description | Key Parameters |
+| :--- | :--- | :--- |
+| `list_gpus` | Search live Secure-tier NVIDIA GPUs and obtain opaque `gpuId` values for deployment. | `gpu_model`, `min_vram_gb`, `max_price_per_hr`, `gpu_count`, `limit` |
+| `get_gpu_prices` | Aggregated min, average, and max `$/hr` per GPU grouped by model. | `gpu_model` *(optional)* |
+| `quote_rent` | Preview hourly cost, 30-min launch buffer, credit runway, and quota before deploying. | `gpu_id`, `gpu_count` *(optional)* |
+| `list_templates` | List curated 1-click AI templates (`pytorch-cuda13`, `vllm-openai`, `comfyui`, `ollama`, etc.). | *(none)* |
+
+## Pod Lifecycle & Remote Execution
+
+| Tool | Description | Key Parameters |
+| :--- | :--- | :--- |
+| `deploy_pod` | Rent and launch a GPU pod (billing starts per second immediately). | `gpu_id`, `pod_name`, `template_slug` or `custom_docker_image`, `gpu_count`, `enable_jupyter`, `custom_ports`, `env_vars`, `startup_commands`, `volume_id`, `backup_id` |
+| `list_pods` | List your GPU pods with synced live status, Jupyter URLs, ports, and SSH details. | `active_only` *(boolean, default `false`)* |
+| `get_pod` | Get live status, Jupyter URL, mapped ports, SSH command, and billed spend for one pod. | `pod_id` |
+| `exec_in_pod` | Execute a shell command inside a running pod (e.g., `nvidia-smi`, `git clone`, `pip install`). | `pod_id`, `command`, `timeout_sec` (`1`–`120`, default `30`) |
+| `get_pod_utilization` | Inspect live GPU utilization and VRAM telemetry for a running pod. | `pod_id` |
+| `reboot_pod` | Reboot a running pod without terminating it or changing its IP/configuration. | `pod_id` |
+| `reset_pod_gpu` | Reset GPU(s) on a running pod to recover from CUDA hangs or OOM states. | `pod_id`, `gpu_indices` *(optional)* |
+| `prepare_stop` | Dry-run preview of elapsed unbilled time and projected total spend before stopping. | `pod_id` |
+| `stop_pod` | Terminate a running pod and immediately stop per-second billing. | `pod_id` |
+
+## Storage & Backups
+
+| Tool | Description | Key Parameters |
+| :--- | :--- | :--- |
+| `list_volumes` | List active persistent volumes, sizes, and attached pod names. | *(none)* |
+| `create_volume` | Create a persistent volume that survives pod termination. | `name`, `description` *(optional)* |
+| `list_backups` | List pod backup snapshots and their completion status. | *(none)* |
+| `create_backup` | Trigger an immediate snapshot of a running pod's files (recommended before `stop_pod`). | `pod_id`, `name` *(optional)*, `description` *(optional)* |
+
+## Typical Agent Workflow
+
+1. Call `get_balance` and `list_gpus` (e.g. `gpu_model: "H100"`).
+2. Call `quote_rent` with the chosen `gpuId` to confirm cost and runway.
+3. Call `deploy_pod` with `template_slug: "pytorch-cuda13"` (or `vllm-openai`).
+4. Poll `get_pod` after 15–30 seconds until `status` is `running`, then use `exec_in_pod` to run workloads.
+5. Optionally call `create_backup`, then `prepare_stop` and `stop_pod` when finished.

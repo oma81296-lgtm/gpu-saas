@@ -5,6 +5,7 @@ import {
   authenticateApiKeyToken,
   requireAuth,
 } from "@/lib/appwrite/server";
+import { getSafeErrorMessage } from "@/lib/api-error";
 import { isApiKeyToken } from "@/lib/api-keys";
 import { BRAND } from "@/lib/brand";
 import { getRequestOrigin } from "@/lib/mcp/oauth";
@@ -53,15 +54,27 @@ export async function GET() {
       protocol: "Model Context Protocol (Streamable HTTP)",
       transport: "stateless",
       auth: "Authorization: Bearer vgpu_live_... (or X-API-Key header)",
-      docs: `${BRAND.appUrl}/api-keys`,
+      docs: `${BRAND.appUrl}/docs/mcp/setup`,
       tools: [
         "get_balance",
         "list_gpus",
+        "get_gpu_prices",
+        "quote_rent",
         "list_templates",
         "list_pods",
         "get_pod",
         "deploy_pod",
+        "prepare_stop",
         "stop_pod",
+        "exec_in_pod",
+        "reboot_pod",
+        "reset_pod_gpu",
+        "get_pod_utilization",
+        "create_topup_link",
+        "list_volumes",
+        "create_volume",
+        "list_backups",
+        "create_backup",
       ],
     },
     { status: 200, headers: CORS_HEADERS }
@@ -109,8 +122,7 @@ export async function POST(req: NextRequest) {
         jsonrpc: "2.0",
         error: {
           code: -32603,
-          message:
-            err instanceof Error ? err.message : "Internal MCP server error",
+          message: getSafeErrorMessage(err, "Internal MCP server error"),
         },
         id: null,
       },

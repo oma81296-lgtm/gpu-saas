@@ -1,4 +1,4 @@
-import { ID, Query } from "node-appwrite";
+import { ID, Permission, Query, Role } from "node-appwrite";
 import { APPWRITE_CONFIG, PodDoc, UserProfileDoc } from "../appwrite/config";
 import { createAdminAppwrite } from "../appwrite/server";
 import { sendOperatorAlert } from "../alerts";
@@ -80,13 +80,19 @@ export async function runPodMeteringCycle(): Promise<MeterRunSummary> {
       if (isFault) {
         summary.faultClosed++;
         await sendOperatorAlert({
+          category: "pod_fault",
           severity: "warning",
+          icon: "🚨",
           title: "Provider Fault Closed Pod",
-          message: `Pod "${pod.name}" (${pod.gpu_count}x ${pod.gpu_model}) ended due to a provider/platform fault.`,
+          subtitle: `${pod.name} (${pod.gpu_count}x ${pod.gpu_model})`,
+          message: `Pod ended unexpectedly due to a provider/platform fault.`,
           fields: {
-            User: pod.user_id,
+            "User ID": pod.user_id,
+            GPU: `${pod.gpu_count}x ${pod.gpu_model}`,
+            "Pod ID": pod.$id,
             "Lium Pod ID": pod.lium_pod_id,
           },
+          fieldsFirst: true,
         });
       }
       continue;
@@ -180,7 +186,8 @@ export async function runPodMeteringCycle(): Promise<MeterRunSummary> {
             dismissible: true,
             expires_at: new Date(now.getTime() + 24 * 3_600_000).toISOString(),
             created_by: "system:meter-pods",
-          }
+          },
+          [Permission.read(Role.user(userId))]
         );
       } catch (notifErr) {
         console.warn("[meter:notif:out_of_credits]", notifErr);
@@ -220,7 +227,8 @@ export async function runPodMeteringCycle(): Promise<MeterRunSummary> {
               dismissible: true,
               expires_at: new Date(now.getTime() + 2 * 3_600_000).toISOString(),
               created_by: "system:meter-pods",
-            }
+            },
+            [Permission.read(Role.user(userId))]
           );
         } catch (notifErr) {
           console.warn("[meter:notif:low_balance]", notifErr);

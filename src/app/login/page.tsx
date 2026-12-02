@@ -20,7 +20,6 @@ import {
   ShieldCheck,
   Terminal,
   X,
-  Zap,
 } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 import {
@@ -34,6 +33,7 @@ import {
 } from "@/lib/appwrite/oauth";
 import { useAuth } from "@/components/auth-provider";
 import { OAuthButtons } from "@/components/auth/oauth-buttons";
+import { BrandLogo } from "@/components/brand-logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button, Input, Label } from "@/components/ui/primitives";
 
@@ -82,15 +82,7 @@ function BrandShowcasePanel() {
 
       {/* Top brand lockup */}
       <div className="relative z-10 flex items-center justify-between">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-2.5 font-semibold group"
-        >
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 shadow-sm transition-transform group-hover:scale-105">
-            <Zap className="h-4 w-4" />
-          </span>
-          <span className="text-lg tracking-tight text-white">{BRAND.name}</span>
-        </Link>
+        <BrandLogo href="/" size="lg" />
 
         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-[11px] font-medium text-emerald-400">
           <span className="relative flex h-2 w-2">
@@ -303,15 +295,7 @@ function LoginForm() {
               <span>Home</span>
             </Link>
             <span className="h-3.5 w-px bg-zinc-800 lg:hidden" />
-            <Link
-              href="/"
-              className="inline-flex lg:hidden items-center gap-2 font-semibold"
-            >
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-                <Zap className="h-3.5 w-3.5" />
-              </span>
-              <span className="text-sm text-white">{BRAND.name}</span>
-            </Link>
+            <BrandLogo href="/" size="sm" className="lg:hidden" />
           </div>
 
           <div className="flex items-center gap-3">
@@ -416,7 +400,7 @@ function LoginForm() {
           )}
 
           {/* OAuth Providers */}
-          <div className="mt-6">
+          <div className="mt-6 space-y-2.5">
             <OAuthButtons
               source="login"
               next={safeNext}
@@ -427,6 +411,21 @@ function LoginForm() {
                 setOauthLoading(p);
               }}
             />
+            <p className="text-center text-[11px] text-zinc-500 leading-relaxed">
+              By continuing with GitHub or Google, you agree to our{" "}
+              <Link href="/terms" className="text-zinc-400 hover:text-zinc-200 underline">
+                Terms
+              </Link>
+              ,{" "}
+              <Link href="/privacy" className="text-zinc-400 hover:text-zinc-200 underline">
+                Privacy Policy
+              </Link>
+              , and{" "}
+              <Link href="/aup" className="text-zinc-400 hover:text-zinc-200 underline">
+                Acceptable Use &amp; Export Control Policy
+              </Link>
+              .
+            </p>
           </div>
 
           {/* Divider */}

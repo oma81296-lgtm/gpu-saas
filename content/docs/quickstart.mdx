@@ -1,0 +1,62 @@
+---
+title: Quickstart
+description: Launch your first Secure-tier NVIDIA GPU pod on VoltGPU in under 5 minutes.
+---
+
+This guide walks you through creating a VoltGPU account, funding your wallet, adding an SSH key, and deploying your first GPU pod.
+
+## 1. Create an Account
+
+Sign up at [`/register`](/register) using email & password or OAuth. Once signed in, you land in the [Console Overview](/console), where you can monitor your credit balance, active pods, and hourly burn rate.
+
+## 2. Add Prepaid Credits
+
+VoltGPU uses a strict prepaid credit model so you never receive a surprise invoice.
+
+1. Open [Billing & Credits](/billing).
+2. Choose a credit pack:
+   - **$10 Starter** — great for testing (~18 hrs on RTX 4090 or ~4 hrs on H100)
+   - **$25 Builder** — ideal for fine-tuning and dev experiments
+   - **$50 Pro** — sustained inference and multi-GPU training
+   - **$100 Scale** — production workloads and larger clusters
+3. Complete checkout. Credits are added to your balance automatically.
+
+<Callout type="info">
+  Launching a pod requires a **30-minute launch buffer** (at least 50% of the pod's hourly rate in available credits). Billing itself is metered **per second** from the moment the pod launches.
+</Callout>
+
+## 3. Add an SSH Key
+
+To connect to your pods over SSH:
+
+1. Generate a key pair locally if you do not already have one:
+
+```bash
+ssh-keygen -t ed25519 -C "you@example.com"
+cat ~/.ssh/id_ed25519.pub
+```
+
+2. Go to [SSH Keys](/ssh-keys) and paste your public key (`ssh-ed25519 ...` or `ssh-rsa ...`).
+
+## 4. Deploy Your First GPU Pod
+
+1. Navigate to the [GPU Marketplace](/marketplace).
+2. Filter by GPU model, VRAM, GPU count, or hourly price and click **Deploy**.
+3. Pick a curated template (such as **PyTorch 2.12 + CUDA 13.0**, **vLLM OpenAI-Compatible Server**, **ComfyUI Studio**, or **Ollama LLM Runner**) or enter a custom Docker image.
+4. Select your SSH key, optionally attach a persistent volume, and click **Launch Pod**.
+
+## 5. Connect & Verify GPU Access
+
+Open [My Pods](/pods). Within 15–30 seconds your pod status changes from `starting` to `running`:
+
+- **Browser access**: Click the **JupyterLab** or mapped HTTP port link directly from the pod card.
+- **SSH access**: Copy the generated SSH command and run it in your terminal:
+
+```bash
+ssh root@<pod-host> -p <port>
+nvidia-smi
+```
+
+## 6. Stop the Pod When Finished
+
+When your job is complete, click **Stop** in [My Pods](/pods) (or call `stop_pod` via MCP / `DELETE /api/pods/:id` via REST). Per-second billing stops immediately and any remaining seconds since the last metering tick are settled cleanly.

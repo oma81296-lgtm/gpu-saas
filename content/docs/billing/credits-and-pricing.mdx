@@ -1,0 +1,38 @@
+---
+title: Credits & Pricing
+description: How prepaid credit packs, per-second GPU metering, launch buffers, and auto-stop work on VoltGPU.
+---
+
+VoltGPU operates on a **strict prepaid credit model**. You fund your wallet ahead of time and pay only for the exact seconds your pods run—never more than your available balance.
+
+## Prepaid Credit Packs
+
+Top up anytime from [Billing & Credits](/billing) or programmatically via `POST /api/billing/checkout` (or MCP `create_topup_link`):
+
+| Pack ID | Amount | Best For |
+| :--- | :--- | :--- |
+| `pack_10` | **$10 Starter** | ~18 hrs on RTX 4090 or ~4 hrs on H100 |
+| `pack_25` | **$25 Builder** *(Popular)* | Fine-tuning & development experiments |
+| `pack_50` | **$50 Pro** | Multi-GPU training & sustained inference |
+| `pack_100` | **$100 Scale** | High-throughput clusters & production workloads |
+
+Credits are applied to your account automatically as soon as checkout completes.
+
+## Per-Second Metering
+
+- **Exact-second billing**: Running pods are billed per second at the locked retail hourly rate shown at launch:
+  `Charge = (Elapsed Seconds × Hourly Rate) / 3600`
+- **30-minute launch buffer**: To launch a pod, your wallet balance must cover at least **30 minutes** (50%) of the pod's hourly rate. You are still only charged for actual seconds used.
+- **Final settlement**: Stopping a pod immediately settles any unbilled seconds since the last metering cycle and halts further charges.
+
+## Balance Protection
+
+- **Runway Indicator**: The console top bar displays your remaining credit balance and estimated runway in hours based on your current hourly burn rate.
+- **Low-Balance Warnings & Auto-Stop**: When your balance approaches `$0`, VoltGPU alerts you and automatically stops running pods at `$0` so you never accrue debt or surprise overages.
+
+## Legal & Refund Policies
+
+- [Terms of Service](/terms)
+- [Refund Policy](/refunds)
+- [Privacy Policy](/privacy)
+- [Acceptable Use & Export Control](/aup)

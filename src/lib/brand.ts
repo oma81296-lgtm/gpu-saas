@@ -37,7 +37,7 @@ export const CREDIT_PACKS = [
     label: "$10 Starter",
     description: "~18 hrs on RTX 4090 or ~4 hrs on H100",
     envKey: "CREEM_PRODUCT_10",
-    defaultProductId: "prod_1VA4LJtHhT5Bb4aKZtXtZ",
+    defaultProductId: "prod_7Z6czRacFzSIdFxppUEBLW",
   },
   {
     id: "pack_25",
@@ -47,7 +47,7 @@ export const CREDIT_PACKS = [
     description: "Great for fine-tuning & dev experiments",
     popular: true,
     envKey: "CREEM_PRODUCT_25",
-    defaultProductId: "prod_3Iv37cf8hspUXfuxUSIFvS",
+    defaultProductId: "prod_ERLk0DGSALwbnYzNgDBvC",
   },
   {
     id: "pack_50",
@@ -56,7 +56,7 @@ export const CREDIT_PACKS = [
     label: "$50 Pro",
     description: "Multi-GPU training & sustained inference",
     envKey: "CREEM_PRODUCT_50",
-    defaultProductId: "prod_1sarjWBD98STIkb56qWvdp",
+    defaultProductId: "prod_4DFjvRPqKptQ43fZLQVHVF",
   },
   {
     id: "pack_100",
@@ -65,6 +65,6 @@ export const CREDIT_PACKS = [
     label: "$100 Scale",
     description: "High-throughput clusters & production workloads",
     envKey: "CREEM_PRODUCT_100",
-    defaultProductId: "prod_5R8ONictJgbHNiAmtmygh9",
+    defaultProductId: "prod_3jbotbqNZKVw8YCnYs9sJe",
   },
 ] as const;

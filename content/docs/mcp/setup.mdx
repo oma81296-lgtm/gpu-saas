@@ -1,0 +1,52 @@
+---
+title: MCP Server Setup
+description: Connect Claude, Cursor, Antigravity, or any MCP-compatible AI client to VoltGPU over Streamable HTTP.
+---
+
+VoltGPU includes a native **Remote Model Context Protocol (MCP)** server over **Streamable HTTP** at `/api/mcp`. AI assistants can search live GPUs, estimate costs, deploy pods, run shell commands inside running pods, manage volumes and backups, and stop pods when done.
+
+## Endpoint & Transport
+
+- **Endpoint**: `https://<your-voltgpu-domain>/api/mcp`
+- **Transport**: Stateless Streamable HTTP (`POST /api/mcp`, health metadata at `GET /api/mcp`)
+- **Authentication**:
+  - **OAuth 2.0 (Dynamic Client Registration)**: Automatically discovered via `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` (`scope="mcp:tools"`).
+  - **API Key**: Create a `vgpu_live_...` key in [API Keys](/api-keys) and pass it via `Authorization: Bearer vgpu_live_...` or `X-API-Key: vgpu_live_...`.
+
+## Option 1: Connect with OAuth (Recommended for Supported Clients)
+
+Clients that support remote MCP OAuth (such as Claude and Antigravity) can connect directly to:
+
+```text
+https://<your-voltgpu-domain>/api/mcp
+```
+
+When prompted, sign in to your VoltGPU account and approve access on `/oauth/authorize`.
+
+## Option 2: Connect with an API Key
+
+1. Open [API Keys](/api-keys) and generate a new key (copy it immediately—the full `vgpu_live_...` token is shown once).
+2. Add VoltGPU to your MCP client configuration (e.g., Cursor, Claude Desktop, or Windsurf):
+
+```json
+{
+  "mcpServers": {
+    "voltgpu": {
+      "url": "https://<your-voltgpu-domain>/api/mcp",
+      "headers": {
+        "Authorization": "Bearer vgpu_live_your_api_key_here"
+      }
+    }
+  }
+}
+```
+
+## Verify Connectivity
+
+You can verify the endpoint metadata without authentication:
+
+```bash
+curl https://<your-voltgpu-domain>/api/mcp
+```
+
+It returns the server name, protocol, transport mode, and the full list of 19 available MCP tools.

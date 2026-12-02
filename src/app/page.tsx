@@ -6,13 +6,17 @@ import {
   Rocket,
   ShieldCheck,
   Terminal,
-  Zap,
 } from "lucide-react";
 import { BRAND, formatUsd } from "@/lib/brand";
+import { getDocsHref } from "@/lib/domains";
 import { fetchPublicNodes } from "@/lib/lium/client";
 import { buildMarketplaceNodes, getActivePricingRules } from "@/lib/pricing";
 import { Badge, Button, Card } from "@/components/ui/primitives";
+import { BrandLogo } from "@/components/brand-logo";
+import { LaunchGpuButton } from "@/components/launch-gpu-button";
 import { ThemeToggle } from "@/components/theme-toggle";
+
+export const dynamic = "force-dynamic";
 
 async function getStartingPrices() {
   try {
@@ -49,17 +53,13 @@ async function getStartingPrices() {
 
 export default async function HomePage() {
   const models = await getStartingPrices();
+  const docsLink = getDocsHref("/");
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
       <header className="border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md">
-        <div className="flex h-16 w-full items-center justify-between px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-2.5 font-semibold">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-              <Zap className="h-4 w-4" />
-            </span>
-            <span className="text-lg text-white">{BRAND.name}</span>
-          </div>
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+          <BrandLogo href="/" size="md" wordmarkClassName="[&>span]:text-lg" />
           <div className="flex items-center gap-3">
             <Link href="/console">
               <Button variant="ghost" size="sm">
@@ -71,20 +71,31 @@ export default async function HomePage() {
                 Live GPUs
               </Button>
             </Link>
+            {docsLink.external ? (
+              <a href={docsLink.href}>
+                <Button variant="ghost" size="sm">
+                  Docs
+                </Button>
+              </a>
+            ) : (
+              <Link href={docsLink.href}>
+                <Button variant="ghost" size="sm">
+                  Docs
+                </Button>
+              </Link>
+            )}
             <Link href="/login">
               <Button variant="outline" size="sm">
                 Sign in
               </Button>
             </Link>
-            <Link href="/register">
-              <Button size="sm">Launch a GPU</Button>
-            </Link>
+            <LaunchGpuButton />
             <ThemeToggle />
           </div>
         </div>
       </header>
 
-      <main className="w-full px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
+      <main className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:px-8 lg:py-24">
         {/* Hero */}
         <div className="mx-auto max-w-3xl text-center space-y-6">
           <Badge variant="emerald" className="px-3 py-1 text-xs">
@@ -203,12 +214,21 @@ export default async function HomePage() {
         </section>
       </main>
 
-      <footer className="border-t border-zinc-800/80 py-6 px-4 sm:px-6 lg:px-8 text-xs text-zinc-500">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+      <footer className="border-t border-zinc-800/80 py-6 text-xs text-zinc-500">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
           <span>
             © {new Date().getFullYear()} {BRAND.name}. Secure GPU Cloud.
           </span>
           <div className="flex flex-wrap gap-5">
+            {docsLink.external ? (
+              <a href={docsLink.href} className="hover:text-zinc-200">
+                Documentation
+              </a>
+            ) : (
+              <Link href={docsLink.href} className="hover:text-zinc-200">
+                Documentation
+              </Link>
+            )}
             <Link href="/terms" className="hover:text-zinc-200">
               Terms of Service
             </Link>

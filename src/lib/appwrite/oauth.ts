@@ -5,7 +5,15 @@ import { getBrowserAccount, isAppwriteClientConfigured } from "./client";
 
 export type OAuthProviderId = "github" | "google";
 
-export type OAuthAuthSource = "login" | "register";
+export type OAuthAuthSource = "login" | "register" | "account";
+
+export function parseOAuthSource(
+  raw: string | null | undefined
+): OAuthAuthSource {
+  if (raw === "register") return "register";
+  if (raw === "account") return "account";
+  return "login";
+}
 
 export interface OAuthProviderMeta {
   id: OAuthProviderId;
@@ -37,6 +45,7 @@ export interface StoredOAuthState {
   provider: OAuthProviderId;
   next: string;
   source: OAuthAuthSource;
+  expectedUserId?: string;
   startedAt: number;
 }
 
@@ -96,7 +105,11 @@ export function consumeOAuthState(): StoredOAuthState | null {
     return {
       provider: parsed.provider,
       next: sanitizeNextPath(parsed.next),
-      source: parsed.source === "register" ? "register" : "login",
+      source: parseOAuthSource(parsed.source),
+      expectedUserId:
+        typeof parsed.expectedUserId === "string" && parsed.expectedUserId
+          ? parsed.expectedUserId
+          : undefined,
       startedAt: parsed.startedAt,
     };
   } catch {
@@ -107,6 +120,7 @@ export function consumeOAuthState(): StoredOAuthState | null {
 export interface StartOAuthOptions {
   next?: string | null;
   source?: OAuthAuthSource;
+  expectedUserId?: string | null;
 }
 
 /**
@@ -128,15 +142,20 @@ export function startOAuthFlow(
 
   const meta = OAUTH_PROVIDERS[provider];
   const origin = window.location.origin;
-  const source: OAuthAuthSource =
-    options.source === "register" ? "register" : "login";
-  const safeNext = sanitizeNextPath(options.next);
-  const hasCustomNext = Boolean(options.next && safeNext !== "/console");
+  const source = parseOAuthSource(options.source);
+  const safeNext = sanitizeNextPath(
+    options.next,
+    source === "account" ? "/account" : "/console"
+  );
+  const hasCustomNext = Boolean(
+    options.next && safeNext !== "/console" && source !== "account"
+  );
 
   saveOAuthState({
     provider,
     next: safeNext,
     source,
+    expectedUserId: options.expectedUserId || undefined,
     startedAt: Date.now(),
   });
 
@@ -219,6 +238,8 @@ export function getOAuthErrorMessage(
       return `Could not finalize your ${providerLabel} session. The authorization token may have expired—please try again.`;
     case "oauth_profile_failed":
       return `Signed in with ${providerLabel}, but we couldn't load your VoltGPU profile. Please try again.`;
+    case "oauth_account_mismatch":
+      return `Could not connect ${providerLabel}: that ${providerLabel} account uses a different email address than your current account. Your current session was kept intact.`;
     default:
       return `${providerLabel} authentication failed. Please try again or use email sign-in.`;
   }

@@ -1,0 +1,38 @@
+---
+title: Introduction
+description: On-demand Secure-tier NVIDIA GPUs with per-second billing, one-click AI templates, and native MCP support.
+---
+
+Welcome to the **VoltGPU** documentation. VoltGPU gives you instant access to dedicated Secure-tier NVIDIA GPUs (RTX 4090, RTX 5090, L40S, A100, H100, H200, and B200) billed per second from a prepaid credit balance—with zero surprise invoices.
+
+## Why VoltGPU?
+
+- **Per-Second Prepaid Billing**: Top up with credit packs ($10–$100), pay only for the exact seconds your pod runs, and rely on automatic low-balance alerts and `$0` auto-stop protection.
+- **One-Click AI Templates & Custom Docker**: Launch PyTorch, JupyterLab, vLLM, ComfyUI, or Ollama in seconds, or deploy any custom Docker image with custom ports, environment variables, and startup commands.
+- **Persistent Volumes & Backups**: Keep model weights, checkpoints, and datasets across pod restarts with network volumes and on-demand pod snapshots.
+- **Native MCP Server & REST API**: Control GPUs, run commands inside pods (`exec_in_pod`), manage storage, and check spend directly from AI coding agents (Claude, Cursor, Antigravity) or your own CI/CD scripts.
+
+## Explore the Docs
+
+<Cards>
+  <Card
+    title="5-Minute Quickstart"
+    description="Create an account, add credits, upload an SSH key, and launch your first GPU pod."
+    href="/docs/quickstart"
+  />
+  <Card
+    title="Core Platform"
+    description="Learn about the GPU Marketplace, templates, pod lifecycle, volumes, backups, and SSH access."
+    href="/docs/platform/marketplace-and-templates"
+  />
+  <Card
+    title="AI Agents & MCP Server"
+    description="Connect Claude, Cursor, or any MCP client to deploy and operate GPUs with 19 built-in tools."
+    href="/docs/mcp/setup"
+  />
+  <Card
+    title="REST API & Security"
+    description="Authenticate with vgpu_live_ API keys, OAuth, or MFA and automate workflows via HTTP."
+    href="/docs/api/authentication"
+  />
+</Cards>

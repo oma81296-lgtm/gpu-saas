@@ -1,0 +1,40 @@
+---
+title: SSH Keys & Console
+description: Configure OpenSSH keys and access your pods via SSH, JupyterLab, or mapped HTTP ports.
+---
+
+VoltGPU supports direct OpenSSH access alongside browser-based JupyterLab and HTTP port forwarding.
+
+## Managing SSH Keys
+
+Manage your public keys on the [SSH Keys](/ssh-keys) page or via `/api/ssh-keys`.
+
+Supported OpenSSH public key formats:
+- `ssh-ed25519` *(recommended)*
+- `ssh-rsa`
+- `ssh-dss`
+- `ecdsa-sha2-nistp256`, `ecdsa-sha2-nistp384`, `ecdsa-sha2-nistp521`
+- `sk-ssh-ed25519@openssh.com`
+
+VoltGPU automatically computes and displays the `SHA256:` fingerprint for every uploaded key.
+
+### Generating a New Key Pair
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/voltgpu_ed25519 -C "voltgpu"
+cat ~/.ssh/voltgpu_ed25519.pub
+```
+
+Paste the output into [SSH Keys](/ssh-keys), then select the key when deploying a pod.
+
+## Connecting to a Running Pod
+
+Once a pod reaches `running` state in [My Pods](/pods):
+
+- **Direct SSH**: Copy the pod's SSH command (e.g. `ssh root@<host> -p <port>`). If you used a custom key path, pass `-i ~/.ssh/voltgpu_ed25519`.
+- **JupyterLab**: If `enableJupyter` is enabled (on by default), click the **JupyterLab** link directly from the pod card.
+- **HTTP Services**: Any exposed ports (such as `8000` for vLLM, `8188` for ComfyUI, or `11434` for Ollama) are listed in the pod's port mapping table.
+
+<Callout type="info">
+  When deploying via the **MCP server** without saved SSH keys, VoltGPU injects an ephemeral key so web-only pods (JupyterLab, ComfyUI, vLLM) and `exec_in_pod` still work seamlessly.
+</Callout>

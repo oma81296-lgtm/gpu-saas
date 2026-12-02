@@ -1,7 +1,6 @@
 "use client";
 
 import React, { Suspense, useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -12,7 +11,6 @@ import {
   LogOut,
   ShieldCheck,
   Smartphone,
-  Zap,
 } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 import {
@@ -22,6 +20,7 @@ import {
 } from "@/lib/appwrite/mfa";
 import { sanitizeNextPath } from "@/lib/appwrite/oauth";
 import { useAuth } from "@/components/auth-provider";
+import { BrandLogo } from "@/components/brand-logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button, Input, Label } from "@/components/ui/primitives";
 
@@ -114,14 +113,7 @@ function MfaChallengeInner() {
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col justify-between px-5 py-6 sm:px-8">
       <header className="mx-auto flex w-full max-w-5xl items-center justify-between">
-        <Link href="/" className="inline-flex items-center gap-2 font-semibold">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-            <Zap className="h-4 w-4" />
-          </span>
-          <span className="text-base tracking-tight text-white">
-            {BRAND.name}
-          </span>
-        </Link>
+        <BrandLogo href="/" size="md" />
         <ThemeToggle />
       </header>
 

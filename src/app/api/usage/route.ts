@@ -239,7 +239,7 @@ export async function GET(req: NextRequest) {
           liumVerifiedGpuHours !== null && liumVerifiedGpuHours > 0
             ? liumVerifiedGpuHours
             : Number(computedTotalGpuHours.toFixed(2)),
-        liumVerifiedGpuHours,
+        verifiedGpuHours: liumVerifiedGpuHours,
         totalRentals:
           liumVerifiedRentals !== null && liumVerifiedRentals > 0
             ? liumVerifiedRentals

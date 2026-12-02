@@ -50,6 +50,7 @@ interface OAuthButtonsProps {
   source: OAuthAuthSource;
   next?: string | null;
   disabled?: boolean;
+  onBeforeStart?: (provider: OAuthProviderId) => boolean;
   onError?: (message: string) => void;
   onLoadingChange?: (provider: OAuthProviderId | null) => void;
 }
@@ -58,6 +59,7 @@ export function OAuthButtons({
   source,
   next,
   disabled = false,
+  onBeforeStart,
   onError,
   onLoadingChange,
 }: OAuthButtonsProps) {
@@ -65,6 +67,9 @@ export function OAuthButtons({
     useState<OAuthProviderId | null>(null);
 
   function handleProviderClick(provider: OAuthProviderId) {
+    if (onBeforeStart && !onBeforeStart(provider)) {
+      return;
+    }
     setLoadingProvider(provider);
     onLoadingChange?.(provider);
     try {

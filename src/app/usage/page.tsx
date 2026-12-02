@@ -24,7 +24,7 @@ interface UsagePayload {
   summary: {
     totalRetailMicroUsd: number;
     gpuHours: number;
-    liumVerifiedGpuHours: number | null;
+    verifiedGpuHours: number | null;
     totalRentals: number;
     faultCloses: number;
     activeBurnRateHrMicroUsd: number;
@@ -145,7 +145,7 @@ export default function UsagePage() {
               </h1>
               <Badge variant="emerald">
                 <ShieldCheck className="h-3 w-3" />
-                Synced with Lium
+                Live Telemetry
               </Badge>
             </div>
             <p className="text-sm text-zinc-400 mt-1">
@@ -252,8 +252,8 @@ export default function UsagePage() {
                     {data.summary.gpuHours.toFixed(2)}h
                   </div>
                   <div className="text-[11px] text-zinc-500 mt-1">
-                    {data.summary.liumVerifiedGpuHours !== null
-                      ? "Verified via Lium telemetry"
+                    {data.summary.verifiedGpuHours !== null
+                      ? "Verified via live telemetry"
                       : "Calculated from pod runtime"}
                   </div>
                 </div>

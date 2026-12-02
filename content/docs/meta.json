@@ -1,0 +1,16 @@
+{
+  "title": "VoltGPU Docs",
+  "pages": [
+    "---Getting Started---",
+    "index",
+    "quickstart",
+    "---Core Platform---",
+    "platform",
+    "---Billing & Usage---",
+    "billing",
+    "---AI Agents & MCP---",
+    "mcp",
+    "---REST API & Security---",
+    "api"
+  ]
+}

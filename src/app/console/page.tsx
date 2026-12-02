@@ -16,7 +16,8 @@ import {
   Server,
   Wallet,
 } from "lucide-react";
-import type { CuratedTemplateDoc, PodDoc, VolumeDoc } from "@/lib/appwrite/config";
+import type { PodDoc, VolumeDoc } from "@/lib/appwrite/config";
+import type { PublicCuratedTemplateDoc } from "@/lib/public-docs";
 import type { MarketplaceGpuNode } from "@/lib/lium/types";
 import { BRAND, formatMicroUsd, formatUsd } from "@/lib/brand";
 import { AppShell } from "@/components/app-shell";
@@ -30,7 +31,7 @@ export default function ConsolePage() {
   const [pods, setPods] = useState<PodDoc[]>([]);
   const [volumes, setVolumes] = useState<VolumeDoc[]>([]);
   const [featuredGpus, setFeaturedGpus] = useState<MarketplaceGpuNode[]>([]);
-  const [templates, setTemplates] = useState<CuratedTemplateDoc[]>([]);
+  const [templates, setTemplates] = useState<PublicCuratedTemplateDoc[]>([]);
   const [selectedNode, setSelectedNode] = useState<MarketplaceGpuNode | null>(
     null
   );
@@ -49,7 +50,7 @@ export default function ConsolePage() {
       }
       if (tplRes.ok) {
         const tData = (await tplRes.json()) as {
-          templates?: CuratedTemplateDoc[];
+          templates?: PublicCuratedTemplateDoc[];
         };
         setTemplates(tData.templates || []);
       }

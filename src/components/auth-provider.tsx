@@ -44,6 +44,8 @@ export interface SessionUser {
   maxConcurrentPods: number;
   activePodCount: number;
   burnRateHrMicroUsd: number;
+  unreadSupportCount?: number;
+  adminUnreadSupportCount?: number;
   auth?: UserAuthInfo;
 }
 
@@ -67,10 +69,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const authFetch = useCallback(async (input: string, init?: RequestInit) => {
     const headers = await getAuthHeaders();
+    const isFormData =
+      typeof FormData !== "undefined" && init?.body instanceof FormData;
+    const mergedHeaders: Record<string, string> = {
+      ...headers,
+    };
+    if (isFormData) {
+      delete mergedHeaders["Content-Type"];
+    }
     return fetch(input, {
       ...init,
       headers: {
-        ...headers,
+        ...mergedHeaders,
         ...(init?.headers || {}),
       },
     });
@@ -85,16 +95,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     try {
       const account = getBrowserAccount();
-      // Enforce 3-day max session policy even on older pre-policy sessions
+      // Enforce 3-day max session lifetime based on session age (without rejecting
+      // brand-new sessions if Appwrite's project-level session TTL exceeds 3 days)
       const MAX_SESSION_MS = 3 * 24 * 60 * 60 * 1000;
       const session = await account.getSession("current");
       const createdAtMs = new Date(session.$createdAt).getTime();
-      const expireAtMs = new Date(session.expire).getTime();
       const nowMs = Date.now();
-      if (
-        nowMs - createdAtMs > MAX_SESSION_MS ||
-        expireAtMs - createdAtMs > MAX_SESSION_MS + 60_000
-      ) {
+      if (Number.isFinite(createdAtMs) && nowMs - createdAtMs > MAX_SESSION_MS) {
         await account.deleteSession("current");
         setUser(null);
         setMfaRequired(false);

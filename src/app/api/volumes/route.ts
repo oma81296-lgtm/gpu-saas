@@ -9,9 +9,11 @@ import {
   isLiumConfigured,
   listLiumVolumes,
 } from "@/lib/lium/client";
-import { getActivePricingRules } from "@/lib/pricing";
-
-const WHOLESALE_GB_HR_USD = 0.00005; // Lium's published volume storage rate
+import {
+  computeStorageMonthlyRateUsd,
+  getActivePricingRules,
+} from "@/lib/pricing";
+import { toPublicVolume } from "@/lib/public-docs";
 
 const createVolumeSchema = z.object({
   name: z
@@ -39,11 +41,7 @@ export async function GET(req: NextRequest) {
       getActivePricingRules(),
     ]);
 
-    const globalRule = rules.find((r) => r.scope === "global");
-    const markupPercent = globalRule?.markup_percent ?? 20;
-    const retailPerGbMonthUsd = Number(
-      (WHOLESALE_GB_HR_USD * 730 * (1 + markupPercent / 100)).toFixed(4)
-    );
+    const retailPerGbMonthUsd = computeStorageMonthlyRateUsd(rules);
 
     const volumes = volRes.documents as unknown as VolumeDoc[];
     const attachedMap = new Map<string, { podName?: string; fileCount?: number }>();
@@ -78,7 +76,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       retailPerGbMonthUsd,
       volumes: volumes.map((v) => ({
-        ...v,
+        ...toPublicVolume(v),
         attachedPodName: attachedMap.get(v.$id)?.podName || null,
         fileCount: attachedMap.get(v.$id)?.fileCount ?? null,
       })),
@@ -126,7 +124,10 @@ export async function POST(req: NextRequest) {
       }
     );
 
-    return NextResponse.json({ volume: saved }, { status: 201 });
+    return NextResponse.json(
+      { volume: toPublicVolume(saved as unknown as VolumeDoc) },
+      { status: 201 }
+    );
   } catch (err) {
     return handleApiError(err);
   }

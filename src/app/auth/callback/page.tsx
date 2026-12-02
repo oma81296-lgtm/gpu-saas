@@ -11,21 +11,23 @@ import {
   Loader2,
   RefreshCw,
   ShieldCheck,
-  Zap,
 } from "lucide-react";
 import { BRAND } from "@/lib/brand";
+import { getBrowserAccount } from "@/lib/appwrite/client";
 import {
   completeOAuthSession,
   consumeOAuthState,
   getOAuthErrorMessage,
   isOAuthProviderId,
   OAUTH_PROVIDERS,
+  parseOAuthSource,
   sanitizeNextPath,
   startOAuthFlow,
   type OAuthAuthSource,
   type OAuthProviderId,
 } from "@/lib/appwrite/oauth";
 import { useAuth } from "@/components/auth-provider";
+import { BrandLogo } from "@/components/brand-logo";
 import { Button } from "@/components/ui/primitives";
 
 type CallbackStage = "exchanging" | "hydrating" | "redirecting" | "error";
@@ -46,21 +48,26 @@ function OAuthCallbackInner() {
     provider: OAuthProviderId | null;
     next: string;
     source: OAuthAuthSource;
+    expectedUserId: string | null;
   }>(() => {
     const stored = typeof window !== "undefined" ? consumeOAuthState() : null;
     const rawProvider = searchParams.get("provider");
     const provider: OAuthProviderId | null = isOAuthProviderId(rawProvider)
       ? rawProvider
       : stored?.provider ?? null;
+    const source = parseOAuthSource(
+      searchParams.get("source") || stored?.source
+    );
     const next = sanitizeNextPath(
       searchParams.get("next") || stored?.next,
-      "/console"
+      source === "account" ? "/account" : "/console"
     );
-    const source: OAuthAuthSource =
-      searchParams.get("source") === "register" || stored?.source === "register"
-        ? "register"
-        : "login";
-    return { provider, next, source };
+    return {
+      provider,
+      next,
+      source,
+      expectedUserId: stored?.expectedUserId ?? null,
+    };
   });
 
   const [stage, setStage] = useState<CallbackStage>(
@@ -100,7 +107,32 @@ function OAuthCallbackInner() {
 
     async function runExchange() {
       try {
-        await completeOAuthSession(userId, secret);
+        if (meta.source === "account") {
+          const currentUserId = await getBrowserAccount()
+            .get()
+            .then((u) => u.$id)
+            .catch(() => null);
+          const activeUserId = currentUserId || meta.expectedUserId;
+
+          if (activeUserId && activeUserId !== userId) {
+            const msg =
+              getOAuthErrorMessage("oauth_account_mismatch", meta.provider) ||
+              `That ${providerLabel} account uses a different email address than your current account.`;
+            setErrorMessage(msg);
+            setStage("error");
+            toast.error(`Could not connect ${providerLabel}`);
+            return;
+          }
+
+          // If the user is already authenticated in this exact account, Appwrite has
+          // already linked the OAuth identity during the callback — keep the current
+          // session intact to avoid forcing a redundant 2FA re-challenge.
+          if (!currentUserId || currentUserId !== userId) {
+            await completeOAuthSession(userId, secret);
+          }
+        } else {
+          await completeOAuthSession(userId, secret);
+        }
 
         setStage("hydrating");
         const status = await refreshProfile();
@@ -116,8 +148,22 @@ function OAuthCallbackInner() {
           return;
         }
 
+        if (status !== "authenticated") {
+          const msg =
+            getOAuthErrorMessage("oauth_profile_failed", meta.provider) ||
+            `Signed in with ${providerLabel}, but we couldn't load your profile.`;
+          setErrorMessage(msg);
+          setStage("error");
+          toast.error(`Could not load your ${BRAND.name} profile`);
+          return;
+        }
+
         setStage("redirecting");
-        toast.success(`Signed in with ${providerLabel}`);
+        toast.success(
+          meta.source === "account"
+            ? `${providerLabel} connected to your account`
+            : `Signed in with ${providerLabel}`
+        );
         router.replace(meta.next);
       } catch (err) {
         const fallback =
@@ -134,16 +180,28 @@ function OAuthCallbackInner() {
     }
 
     void runExchange();
-  }, [hasTokenParams, meta.next, meta.provider, refreshProfile, router, secret, userId]);
+  }, [
+    hasTokenParams,
+    meta.expectedUserId,
+    meta.next,
+    meta.provider,
+    meta.source,
+    refreshProfile,
+    router,
+    secret,
+    userId,
+  ]);
 
   const providerLabel = meta.provider
     ? OAUTH_PROVIDERS[meta.provider].label
     : "OAuth";
 
   const returnHref =
-    meta.next !== "/console"
-      ? `/${meta.source}?next=${encodeURIComponent(meta.next)}`
-      : `/${meta.source}`;
+    meta.source === "account"
+      ? "/account"
+      : meta.next !== "/console"
+        ? `/${meta.source}?next=${encodeURIComponent(meta.next)}`
+        : `/${meta.source}`;
 
   function handleRetry() {
     if (!meta.provider) {
@@ -154,6 +212,7 @@ function OAuthCallbackInner() {
       startOAuthFlow(meta.provider, {
         next: meta.next,
         source: meta.source,
+        expectedUserId: meta.expectedUserId,
       });
     } catch (err) {
       toast.error(
@@ -167,14 +226,7 @@ function OAuthCallbackInner() {
       <div className="w-full max-w-md rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-7 shadow-2xl shadow-black/25 backdrop-blur-md space-y-6">
         {/* Brand Header */}
         <div className="flex items-center justify-between">
-          <Link href="/" className="inline-flex items-center gap-2 font-semibold">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-              <Zap className="h-4 w-4" />
-            </span>
-            <span className="text-base tracking-tight text-white">
-              {BRAND.name}
-            </span>
-          </Link>
+          <BrandLogo href="/" size="md" />
           <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950/70 px-2.5 py-0.5 text-[11px] font-medium text-zinc-400">
             <ShieldCheck className="h-3 w-3 text-emerald-400" />
             OAuth 2.0
@@ -187,7 +239,9 @@ function OAuthCallbackInner() {
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
               <div className="space-y-1">
                 <h1 className="text-sm font-semibold text-white">
-                  {providerLabel} sign-in couldn&apos;t be completed
+                  {meta.source === "account"
+                    ? `Could not connect ${providerLabel}`
+                    : `${providerLabel} sign-in couldn't be completed`}
                 </h1>
                 <p className="text-xs text-red-400/90 leading-relaxed">
                   {errorMessage}
@@ -206,7 +260,12 @@ function OAuthCallbackInner() {
                 <Button type="button" variant="outline" className="w-full h-10">
                   <ArrowLeft className="h-4 w-4" />
                   <span>
-                    Back to {meta.source === "register" ? "Sign up" : "Sign in"}
+                    Back to{" "}
+                    {meta.source === "account"
+                      ? "Account & Security"
+                      : meta.source === "register"
+                        ? "Sign up"
+                        : "Sign in"}
                   </span>
                 </Button>
               </Link>

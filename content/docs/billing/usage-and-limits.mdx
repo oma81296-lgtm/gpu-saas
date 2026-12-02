@@ -1,0 +1,23 @@
+---
+title: Usage, Quotas & Telemetry
+description: Track real-time GPU utilization, hourly burn rate, ledger transactions, and concurrent pod limits.
+---
+
+Monitor your compute spend and live hardware metrics from [Usage](/usage) and [Billing & Credits](/billing).
+
+## Live GPU Telemetry
+
+For any `running` pod, VoltGPU surfaces real-time GPU utilization and VRAM consumption so you can verify training jobs are saturating the GPU and spot idle pods quickly.
+
+- **Console**: View per-pod metrics on [Usage](/usage).
+- **MCP**: Call `get_pod_utilization` with a `pod_id` to inspect GPU load from an AI agent.
+
+## Ledger & Spend History
+
+Every credit top-up, periodic pod metering tick, and final pod settlement is recorded as an immutable ledger entry visible in [Billing & Credits](/billing) and via `GET /api/billing`.
+
+## Account Quotas & Guardrails
+
+- **Concurrent Pod Limit**: Each account has a `max_concurrent_pods` quota to prevent accidental runaway deployments. You can check your current usage vs. limit via `GET /api/me` or MCP `get_balance`.
+- **Pre-Launch Cost Quotes**: Before deploying, use MCP `quote_rent` to verify exact hourly cost, 30-minute launch buffer requirements, estimated credit runway, and quota availability.
+- **Dry-Run Stop Preview**: Before terminating a pod, use MCP `prepare_stop` to see elapsed unbilled seconds and projected total spend without stopping the pod.

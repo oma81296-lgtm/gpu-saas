@@ -4,9 +4,11 @@ import { APPWRITE_CONFIG, BackupDoc, PodDoc } from "@/lib/appwrite/config";
 import { createAdminAppwrite, requireAuth } from "@/lib/appwrite/server";
 import { handleApiError } from "@/lib/api-error";
 import { isLiumConfigured, listAllBackupLogs } from "@/lib/lium/client";
-import { getActivePricingRules } from "@/lib/pricing";
-
-const WHOLESALE_GB_HR_USD = 0.00005;
+import {
+  computeStorageMonthlyRateUsd,
+  getActivePricingRules,
+} from "@/lib/pricing";
+import { toPublicBackup } from "@/lib/public-docs";
 
 function normalizeBackupStatus(raw?: string): BackupDoc["status"] {
   const s = (raw || "").toLowerCase();
@@ -38,11 +40,7 @@ export async function GET(req: NextRequest) {
       getActivePricingRules(),
     ]);
 
-    const globalMarkup =
-      rules.find((r) => r.scope === "global")?.markup_percent ?? 20;
-    const retailPerGbMonthUsd = Number(
-      (WHOLESALE_GB_HR_USD * 730 * (1 + globalMarkup / 100)).toFixed(4)
-    );
+    const retailPerGbMonthUsd = computeStorageMonthlyRateUsd(rules);
 
     const backups = backupsRes.documents as unknown as BackupDoc[];
     const userPods = podsRes.documents as unknown as PodDoc[];
@@ -63,23 +61,52 @@ export async function GET(req: NextRequest) {
           const nextStatus = normalizeBackupStatus(log.status);
           const nextSize = Math.max(
             0,
-            Math.trunc(Number(log.size_bytes ?? log.file_size_bytes ?? 0))
+            Math.trunc(
+              Number(
+                log.size_bytes ??
+                  log.file_size_bytes ??
+                  log.s3_content_length ??
+                  log.total_bytes ??
+                  log.processed_bytes ??
+                  0
+              )
+            )
           );
 
-          const existing = existingByLiumBackupId.get(log.id);
+          let existing = existingByLiumBackupId.get(log.id);
+          if (!existing) {
+            // Reconcile any placeholder pending-* row created when POST /backup didn't return an id
+            existing = backups.find(
+              (b) =>
+                b.lium_backup_log_id.startsWith("pending-") &&
+                b.lium_pod_id === log.pod_id &&
+                (!log.name || b.name === log.name)
+            );
+          }
           if (existing) {
+            const needsIdBackfill = existing.lium_backup_log_id !== log.id;
             if (
+              needsIdBackfill ||
               existing.status !== nextStatus ||
               existing.size_bytes !== nextSize
             ) {
+              const patch: Record<string, unknown> = {
+                status: nextStatus,
+                size_bytes: nextSize,
+              };
+              if (needsIdBackfill) {
+                patch.lium_backup_log_id = log.id;
+              }
               await databases.updateDocument(
                 databaseId,
                 collections.backups,
                 existing.$id,
-                { status: nextStatus, size_bytes: nextSize }
+                patch
               );
+              existing.lium_backup_log_id = log.id;
               existing.status = nextStatus;
               existing.size_bytes = nextSize;
+              existingByLiumBackupId.set(log.id, existing);
             }
           } else if (nextStatus !== "deleted") {
             const created = (await databases.createDocument(
@@ -110,7 +137,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       retailPerGbMonthUsd,
-      backups,
+      backups: backups.map(toPublicBackup),
     });
   } catch (err) {
     return handleApiError(err);

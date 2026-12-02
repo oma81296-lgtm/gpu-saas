@@ -1,6 +1,15 @@
+"use client";
+
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
+import {
+  Select as ShadcnSelect,
+  SelectContent as ShadcnSelectContent,
+  SelectItem as ShadcnSelectItem,
+  SelectTrigger as ShadcnSelectTrigger,
+  SelectValue as ShadcnSelectValue,
+} from "./select";
 
 const buttonVariants = cva(
   "inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 disabled:pointer-events-none disabled:opacity-50 cursor-pointer",
@@ -132,17 +141,134 @@ export function Label({
   );
 }
 
+interface ParsedOption {
+  value: string;
+  label: React.ReactNode;
+  disabled?: boolean;
+}
+
+const EMPTY_OPTION_SENTINEL = "__EMPTY_OPTION__";
+
+function extractSelectOptions(children: React.ReactNode): ParsedOption[] {
+  const options: ParsedOption[] = [];
+  React.Children.forEach(children, (child) => {
+    if (!React.isValidElement(child)) return;
+    const el = child as React.ReactElement<{
+      value?: string | number;
+      disabled?: boolean;
+      children?: React.ReactNode;
+    }>;
+    if (el.type === "option") {
+      const rawValue =
+        el.props.value !== undefined
+          ? String(el.props.value)
+          : typeof el.props.children === "string" ||
+              typeof el.props.children === "number"
+            ? String(el.props.children)
+            : "";
+      options.push({
+        value: rawValue,
+        label: el.props.children,
+        disabled: el.props.disabled,
+      });
+    } else if (el.type === React.Fragment || el.type === "optgroup") {
+      options.push(...extractSelectOptions(el.props.children));
+    }
+  });
+  return options;
+}
+
 export const Select = React.forwardRef<
-  HTMLSelectElement,
+  HTMLButtonElement,
   React.SelectHTMLAttributes<HTMLSelectElement>
->(({ className, ...props }, ref) => (
-  <select
-    ref={ref}
-    className={cn(
-      "flex h-9 w-full rounded-lg border border-zinc-800 bg-zinc-950/90 px-3 py-1 text-sm text-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60 disabled:opacity-50",
-      className
-    )}
-    {...props}
-  />
-));
+>(
+  (
+    {
+      className,
+      children,
+      value,
+      defaultValue,
+      onChange,
+      disabled,
+      id,
+      name,
+      required,
+      "aria-label": ariaLabel,
+    },
+    ref
+  ) => {
+    const options = React.useMemo(
+      () => extractSelectOptions(children),
+      [children]
+    );
+
+    const toInternal = (v: string | number | readonly string[] | undefined) => {
+      if (v === undefined || v === null) return undefined;
+      const str = String(v);
+      return str === "" ? EMPTY_OPTION_SENTINEL : str;
+    };
+
+    const fromInternal = (v: string | null) => {
+      if (v === null || v === EMPTY_OPTION_SENTINEL) return "";
+      return v;
+    };
+
+    const currentStr =
+      value !== undefined
+        ? String(value)
+        : defaultValue !== undefined
+          ? String(defaultValue)
+          : options[0]?.value ?? "";
+
+    const selectedOption = options.find((opt) => opt.value === currentStr);
+
+    return (
+      <ShadcnSelect
+        value={value !== undefined ? toInternal(value) : undefined}
+        defaultValue={
+          defaultValue !== undefined ? toInternal(defaultValue) : undefined
+        }
+        disabled={disabled}
+        name={name}
+        required={required}
+        modal={false}
+        onValueChange={(nextVal) => {
+          if (!onChange) return;
+          const resolved = fromInternal(nextVal);
+          const syntheticEvent = {
+            target: { value: resolved, name: name || "" },
+            currentTarget: { value: resolved, name: name || "" },
+          } as unknown as React.ChangeEvent<HTMLSelectElement>;
+          onChange(syntheticEvent);
+        }}
+      >
+        <ShadcnSelectTrigger
+          ref={ref}
+          id={id}
+          aria-label={ariaLabel}
+          className={cn("group/trigger", className)}
+        >
+          <ShadcnSelectValue>
+            {selectedOption ? (
+              <span className="truncate">{selectedOption.label}</span>
+            ) : (
+              <span className="text-zinc-500 truncate">Select...</span>
+            )}
+          </ShadcnSelectValue>
+        </ShadcnSelectTrigger>
+        <ShadcnSelectContent>
+          {options.map((opt, idx) => (
+            <ShadcnSelectItem
+              key={`${opt.value}-${idx}`}
+              value={opt.value === "" ? EMPTY_OPTION_SENTINEL : opt.value}
+              disabled={opt.disabled}
+            >
+              {opt.label}
+            </ShadcnSelectItem>
+          ))}
+        </ShadcnSelectContent>
+      </ShadcnSelect>
+    );
+  }
+);
 Select.displayName = "Select";

@@ -3,72 +3,152 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { ArrowUpRight, CreditCard, Wallet } from "lucide-react";
+import { CreditCard, Loader2, ShieldCheck, Wallet } from "lucide-react";
 import type { CreditLedgerDoc } from "@/lib/appwrite/config";
 import { CREDIT_PACKS, formatMicroUsd } from "@/lib/brand";
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
+import { useTopUp } from "@/components/topup-provider";
 import { Badge, Button, Card } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export default function BillingPage() {
-  const { user, loading: authLoading, authFetch } = useAuth();
+  const { user, loading: authLoading, authFetch, refreshProfile } = useAuth();
+  const { startOverlayCheckout, checkingOutPackId, verifyingCheckoutId } =
+    useTopUp();
   const [balanceMicro, setBalanceMicro] = useState(0);
   const [ledger, setLedger] = useState<CreditLedgerDoc[]>([]);
   const [loading, setLoading] = useState(true);
-  const [checkingOut, setCheckingOut] = useState<string | null>(null);
 
-  const loadBilling = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      const res = await authFetch("/api/billing");
-      const data = (await res.json()) as {
-        balanceMicroUsd?: number;
-        ledger?: CreditLedgerDoc[];
-      };
-      setBalanceMicro(data.balanceMicroUsd ?? user.balanceMicroUsd);
-      setLedger(data.ledger || []);
-    } finally {
-      setLoading(false);
-    }
-  }, [user, authFetch]);
+  const loadBilling = useCallback(
+    async (): Promise<number | null> => {
+      if (!user) return null;
+      try {
+        const res = await authFetch("/api/billing");
+        const data = (await res.json()) as {
+          balanceMicroUsd?: number;
+          ledger?: CreditLedgerDoc[];
+        };
+        const nextBalance = data.balanceMicroUsd ?? user.balanceMicroUsd;
+        setBalanceMicro(nextBalance);
+        setLedger(data.ledger || []);
+        return nextBalance;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [user, authFetch]
+  );
 
   useEffect(() => {
-    if (!authLoading && user) void loadBilling();
-    if (!authLoading && !user) setLoading(false);
-  }, [authLoading, user, loadBilling]);
-
-  async function handleCheckout(packId: string) {
-    setCheckingOut(packId);
-    try {
-      const res = await authFetch("/api/billing/checkout", {
-        method: "POST",
-        body: JSON.stringify({ packId }),
+    if (authLoading) return;
+    if (!user) return;
+    let active = true;
+    void authFetch("/api/billing")
+      .then((res) => res.json())
+      .then((data: { balanceMicroUsd?: number; ledger?: CreditLedgerDoc[] }) => {
+        if (!active) return;
+        setBalanceMicro(data.balanceMicroUsd ?? user.balanceMicroUsd);
+        setLedger(data.ledger || []);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
-      const data = (await res.json()) as {
-        checkoutUrl?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.checkoutUrl) {
-        throw new Error(data.error || "Failed to start checkout");
-      }
-      window.location.href = data.checkoutUrl;
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Checkout failed");
-      setCheckingOut(null);
+    return () => {
+      active = false;
+    };
+  }, [authLoading, user, authFetch]);
+
+  // Refresh balance & ledger immediately when an in-app overlay top-up completes
+  useEffect(() => {
+    const onBillingUpdated = () => {
+      void loadBilling();
+    };
+    window.addEventListener("voltgpu:billing-updated", onBillingUpdated);
+    return () =>
+      window.removeEventListener("voltgpu:billing-updated", onBillingUpdated);
+  }, [loadBilling]);
+
+  // Handle legacy/hosted checkout redirect (?status=success&checkout_id=...&signature=...)
+  useEffect(() => {
+    if (authLoading || !user || typeof window === "undefined") return;
+    const rawSearch = window.location.search;
+    const params = new URLSearchParams(rawSearch);
+    const status = params.get("status");
+    const checkoutId = params.get("checkout_id");
+
+    if (status !== "success" && !checkoutId) return;
+
+    window.history.replaceState({}, "", "/billing");
+
+    if (checkoutId) {
+      const toastId = toast.loading("Verifying payment with Creem...");
+      void (async () => {
+        try {
+          const res = await authFetch("/api/billing/verify", {
+            method: "POST",
+            body: JSON.stringify({
+              checkoutId,
+              redirectQuery: rawSearch,
+            }),
+          });
+          const data = (await res.json()) as {
+            credited?: boolean;
+            addedMicroUsd?: number;
+            error?: string;
+          };
+          await loadBilling();
+          await refreshProfile();
+          if (res.ok && data.credited) {
+            toast.success(
+              `${
+                typeof data.addedMicroUsd === "number"
+                  ? formatMicroUsd(data.addedMicroUsd)
+                  : "Credits"
+              } added to your wallet!`,
+              { id: toastId }
+            );
+          } else if (!res.ok) {
+            toast.error(data.error || "Payment verification failed", {
+              id: toastId,
+            });
+          } else {
+            toast.info("Payment received! Updating your wallet balance...", {
+              id: toastId,
+            });
+          }
+        } catch {
+          toast.error("Could not verify payment right now", { id: toastId });
+        }
+      })();
+      return;
     }
-  }
+
+    // Fallback polling when redirected without checkout_id
+    toast.success("Payment received! Updating your wallet balance...");
+    let attempts = 0;
+    const interval = setInterval(async () => {
+      attempts++;
+      await loadBilling();
+      await refreshProfile();
+      if (attempts >= 5) {
+        clearInterval(interval);
+      }
+    }, 2500);
+
+    return () => clearInterval(interval);
+  }, [authLoading, user, authFetch, loadBilling, refreshProfile]);
 
   return (
     <AppShell>
       <div className="space-y-8">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">
-            Billing & Credits
+            Billing &amp; Credits
           </h1>
           <p className="text-sm text-zinc-400 mt-1">
-            Prepaid GPU wallet metered per second. Powered by Creem Merchant of Record.
+            Prepaid GPU wallet metered per second. Instant in-app checkout powered
+            by Creem Merchant of Record.
           </p>
         </div>
 
@@ -83,6 +163,15 @@ export default function BillingPage() {
           </Card>
         ) : (
           <>
+            {verifyingCheckoutId && (
+              <div className="flex items-center gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+                <Loader2 className="h-4 w-4 animate-spin text-emerald-400 shrink-0" />
+                <span>
+                  Verifying your payment with Creem and crediting your wallet...
+                </span>
+              </div>
+            )}
+
             {/* Wallet Summary */}
             <Card className="p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div className="flex items-center gap-4">
@@ -110,45 +199,69 @@ export default function BillingPage() {
 
             {/* Credit Packs */}
             <section className="space-y-3">
-              <h2 className="text-base font-semibold text-white flex items-center gap-2">
-                <CreditCard className="h-4 w-4 text-emerald-400" />
-                Top Up Prepaid Credits
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-white flex items-center gap-2">
+                  <CreditCard className="h-4 w-4 text-emerald-400" />
+                  Top Up Prepaid Credits
+                </h2>
+                <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+                  Secure in-app overlay • Tax calculated by Creem at checkout
+                </span>
+              </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {CREDIT_PACKS.map((pack) => (
-                  <Card
-                    key={pack.id}
-                    className={`p-5 flex flex-col justify-between ${
-                      "popular" in pack && pack.popular
-                        ? "border-emerald-500/50 bg-emerald-500/5"
-                        : ""
-                    }`}
-                  >
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-white">
-                          {pack.label}
-                        </span>
-                        {"popular" in pack && pack.popular && (
-                          <Badge variant="emerald">Popular</Badge>
-                        )}
-                      </div>
-                      <div className="text-2xl font-mono font-bold text-emerald-400">
-                        ${pack.usd}
-                      </div>
-                      <p className="text-xs text-zinc-400">{pack.description}</p>
-                    </div>
-                    <Button
-                      className="w-full mt-4"
-                      size="sm"
-                      disabled={checkingOut !== null}
-                      onClick={() => void handleCheckout(pack.id)}
+                {CREDIT_PACKS.map((pack) => {
+                  const isCheckingOut = checkingOutPackId === pack.id;
+                  return (
+                    <Card
+                      key={pack.id}
+                      className={`p-5 flex flex-col justify-between ${
+                        "popular" in pack && pack.popular
+                          ? "border-emerald-500/50 bg-emerald-500/5"
+                          : ""
+                      }`}
                     >
-                      {checkingOut === pack.id ? "Redirecting..." : "Buy Credits"}
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    </Button>
-                  </Card>
-                ))}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold text-white">
+                            {pack.label}
+                          </span>
+                          {"popular" in pack && pack.popular && (
+                            <Badge variant="emerald">Popular</Badge>
+                          )}
+                        </div>
+                        <div className="text-2xl font-mono font-bold text-emerald-400">
+                          ${pack.usd}
+                        </div>
+                        <p className="text-xs text-zinc-400">{pack.description}</p>
+                      </div>
+                      <Button
+                        className="w-full mt-4"
+                        size="sm"
+                        disabled={checkingOutPackId !== null}
+                        onClick={() =>
+                          void startOverlayCheckout(pack.id, {
+                            onSuccess: () => {
+                              void loadBilling();
+                            },
+                          })
+                        }
+                      >
+                        {isCheckingOut ? (
+                          <>
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Opening Checkout...
+                          </>
+                        ) : (
+                          <>
+                            <CreditCard className="h-3.5 w-3.5" />
+                            Buy Credits
+                          </>
+                        )}
+                      </Button>
+                    </Card>
+                  );
+                })}
               </div>
             </section>
 
@@ -165,7 +278,9 @@ export default function BillingPage() {
                       <th className="px-4 py-3 font-medium">Type</th>
                       <th className="px-4 py-3 font-medium">Note</th>
                       <th className="px-4 py-3 font-medium text-right">Amount</th>
-                      <th className="px-4 py-3 font-medium text-right">Balance After</th>
+                      <th className="px-4 py-3 font-medium text-right">
+                        Balance After
+                      </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/70">
@@ -191,7 +306,10 @@ export default function BillingPage() {
                       ))
                     ) : ledger.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="px-4 py-8 text-center text-zinc-500">
+                        <td
+                          colSpan={5}
+                          className="px-4 py-8 text-center text-zinc-500"
+                        >
                           No credit transactions yet.
                         </td>
                       </tr>
@@ -206,9 +324,11 @@ export default function BillingPage() {
                               variant={
                                 row.type === "topup"
                                   ? "emerald"
-                                  : row.type === "pod_usage"
-                                    ? "default"
-                                    : "cyan"
+                                  : row.type === "refund"
+                                    ? "red"
+                                    : row.type === "pod_usage"
+                                      ? "default"
+                                      : "cyan"
                               }
                             >
                               {row.type}

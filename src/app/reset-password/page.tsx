@@ -14,13 +14,13 @@ import {
   KeyRound,
   Loader2,
   Lock,
-  Zap,
 } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 import {
   getBrowserAccount,
   isAppwriteClientConfigured,
 } from "@/lib/appwrite/client";
+import { BrandLogo } from "@/components/brand-logo";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button, Input, Label } from "@/components/ui/primitives";
 
@@ -131,14 +131,7 @@ function ResetPasswordForm() {
       <main className="mx-auto my-auto w-full max-w-md py-10">
         <div className="rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-7 shadow-2xl shadow-black/25 backdrop-blur-md space-y-6">
           <div className="flex items-center justify-between">
-            <Link href="/" className="inline-flex items-center gap-2 font-semibold">
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-                <Zap className="h-4 w-4" />
-              </span>
-              <span className="text-base tracking-tight text-white">
-                {BRAND.name}
-              </span>
-            </Link>
+            <BrandLogo href="/" size="md" />
             <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-950/70 px-2.5 py-0.5 text-[11px] font-medium text-zinc-400">
               <KeyRound className="h-3 w-3 text-emerald-400" />
               New Password

@@ -4,27 +4,39 @@ import React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArchiveRestore,
   BarChart3,
+  BookOpen,
   Cpu,
   CreditCard,
   HardDrive,
   KeyRound,
   KeySquare,
   LayoutDashboard,
+  LifeBuoy,
   LogOut,
+  Plus,
   Server,
-  ShieldCheck,
   Wallet,
-  Zap,
 } from "lucide-react";
 import { BRAND, formatMicroUsd } from "@/lib/brand";
+import { getDocsHref } from "@/lib/domains";
 import { cn } from "@/lib/utils";
 import { useAuth } from "./auth-provider";
+import { useTopUp } from "./topup-provider";
+import { BrandMark, BrandWordmark } from "./brand-logo";
 import { NotificationBar } from "./notification-bar";
-import { ThemeToggle } from "./theme-toggle";
 import { UserProfileMenu } from "./user-profile-menu";
 import { Badge, Button } from "./ui/primitives";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "./ui/breadcrumb";
 import { Separator } from "./ui/separator";
 import {
   Sidebar,
@@ -60,31 +72,73 @@ const STORAGE_NAV = [
 const DEVELOPERS_NAV = [
   { href: "/api-keys", label: "API Keys", icon: KeySquare },
   { href: "/ssh-keys", label: "SSH Keys", icon: KeyRound },
+  { href: "/docs", label: "Documentation", icon: BookOpen },
 ];
 
 const BILLING_NAV = [
   { href: "/usage", label: "Usage", icon: BarChart3 },
   { href: "/billing", label: "Billing & Credits", icon: CreditCard },
+  { href: "/support", label: "Support", icon: LifeBuoy },
 ];
 
-const PAGE_TITLES: Record<string, string> = {
-  "/console": "Console Overview",
-  "/marketplace": "GPU Marketplace",
-  "/pods": "My Pods",
-  "/volumes": "Persistent Volumes",
-  "/backups": "Pod Backups & Restore",
-  "/api-keys": "API Keys",
-  "/ssh-keys": "SSH Keys",
-  "/usage": "Pod Usage & Telemetry",
-  "/billing": "Billing & Credits",
-  "/account": "Account & Security",
-  "/admin": "Operations Suite",
+export interface ConsoleBreadcrumbItem {
+  label: string;
+  href?: string;
+}
+
+const ROUTE_BREADCRUMBS: Record<string, { section?: string; title: string }> = {
+  ...Object.fromEntries(
+    CONSOLE_NAV.map((item) => [item.href, { title: item.label }])
+  ),
+  ...Object.fromEntries(
+    COMPUTE_NAV.map((item) => [
+      item.href,
+      { section: "Compute", title: item.label },
+    ])
+  ),
+  ...Object.fromEntries(
+    STORAGE_NAV.map((item) => [
+      item.href,
+      { section: "Storage", title: item.label },
+    ])
+  ),
+  ...Object.fromEntries(
+    DEVELOPERS_NAV.map((item) => [
+      item.href,
+      { section: "Developers", title: item.label },
+    ])
+  ),
+  ...Object.fromEntries(
+    BILLING_NAV.map((item) => [
+      item.href,
+      { section: "Billing & Support", title: item.label },
+    ])
+  ),
+  "/account": { title: "Account & Security" },
+  "/admin": { section: "Operator", title: "Operations Suite" },
 };
 
-export function AppShell({ children }: { children: React.ReactNode }) {
+export function AppShell({
+  children,
+  breadcrumbs,
+}: {
+  children: React.ReactNode;
+  breadcrumbs?: ConsoleBreadcrumbItem[];
+}) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, loading, mfaRequired, logout, configured } = useAuth();
+  const { user, loading, mfaRequired, logout, configured, refreshProfile } = useAuth();
+  const { openTopUpModal } = useTopUp();
+  const docsLink = getDocsHref("/");
+
+  React.useEffect(() => {
+    const onSupportUpdated = () => {
+      void refreshProfile();
+    };
+    window.addEventListener("voltgpu:support-updated", onSupportUpdated);
+    return () =>
+      window.removeEventListener("voltgpu:support-updated", onSupportUpdated);
+  }, [refreshProfile]);
 
   React.useEffect(() => {
     if (!loading && mfaRequired) {
@@ -101,10 +155,26 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ? user.balanceMicroUsd / user.burnRateHrMicroUsd
       : null;
 
-  const pageTitle =
-    Object.entries(PAGE_TITLES).find(([prefix]) =>
+  const resolvedBreadcrumbs = React.useMemo<ConsoleBreadcrumbItem[]>(() => {
+    if (breadcrumbs && breadcrumbs.length > 0) {
+      return breadcrumbs;
+    }
+
+    const match = Object.entries(ROUTE_BREADCRUMBS).find(([prefix]) =>
       pathname.startsWith(prefix)
-    )?.[1] || "Console";
+    )?.[1];
+
+    const items: ConsoleBreadcrumbItem[] = [
+      { label: "Console", href: "/console" },
+    ];
+
+    if (match?.section) {
+      items.push({ label: match.section });
+    }
+
+    items.push({ label: match?.title || "Overview" });
+    return items;
+  }, [breadcrumbs, pathname]);
 
   return (
     <SidebarProvider>
@@ -113,28 +183,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         className="border-r border-zinc-800/90 bg-zinc-950"
       >
         <SidebarHeader className="border-b border-zinc-800/80 p-2 py-3">
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                size="lg"
-                render={<Link href="/console" />}
-                tooltip={BRAND.name}
-                className="hover:bg-zinc-900 group-data-[collapsible=icon]:mx-auto"
-              >
-                <div className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-                  <Zap className="size-4" />
-                </div>
-                <div className="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden">
-                  <span className="truncate font-semibold text-white">
-                    {BRAND.name}
-                  </span>
-                  <span className="truncate text-[11px] text-emerald-400">
-                    Secure GPU Cloud
-                  </span>
-                </div>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
+          <div className="flex items-center justify-between gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-2">
+            <SidebarMenu className="min-w-0 flex-1 group-data-[collapsible=icon]:w-auto">
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  size="lg"
+                  render={<Link href="/console" />}
+                  tooltip={BRAND.name}
+                  className="hover:bg-zinc-900 group-data-[collapsible=icon]:mx-auto"
+                >
+                  <BrandMark className="size-7!" />
+                  <div className="grid flex-1 text-left text-sm leading-tight group-data-[collapsible=icon]:hidden">
+                    <BrandWordmark className="text-sm" />
+                    <span className="truncate text-[11px] font-medium text-emerald-400">
+                      Secure GPU Cloud
+                    </span>
+                  </div>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+            <SidebarTrigger className="shrink-0 text-zinc-400 hover:text-white" />
+          </div>
         </SidebarHeader>
 
         <SidebarContent className="py-2">
@@ -239,11 +308,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <SidebarMenu>
                 {DEVELOPERS_NAV.map((item) => {
                   const Icon = item.icon;
-                  const active = pathname.startsWith(item.href);
+                  const isDocs = item.href === "/docs";
+                  const active = !isDocs && pathname.startsWith(item.href);
+                  const renderEl =
+                    isDocs && docsLink.external ? (
+                      <a href={docsLink.href} />
+                    ) : (
+                      <Link href={isDocs ? docsLink.href : item.href} />
+                    );
                   return (
                     <SidebarMenuItem key={item.href}>
                       <SidebarMenuButton
-                        render={<Link href={item.href} />}
+                        render={renderEl}
                         isActive={active}
                         tooltip={item.label}
                         className={cn(
@@ -264,13 +340,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <SidebarGroup>
             <SidebarGroupLabel className="text-[11px] uppercase tracking-wider text-zinc-500">
-              Billing
+              Billing &amp; Support
             </SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {BILLING_NAV.map((item) => {
                   const Icon = item.icon;
                   const active = pathname.startsWith(item.href);
+                  const unreadSupport =
+                    item.href === "/support" ? user?.unreadSupportCount || 0 : 0;
                   return (
                     <SidebarMenuItem key={item.href}>
                       <SidebarMenuButton
@@ -284,7 +362,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                         )}
                       >
                         <Icon />
-                        <span>{item.label}</span>
+                        <span className="flex-1">{item.label}</span>
+                        {unreadSupport > 0 && (
+                          <span className="ml-auto inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold text-zinc-950">
+                            {unreadSupport}
+                          </span>
+                        )}
                       </SidebarMenuButton>
                     </SidebarMenuItem>
                   );
@@ -292,33 +375,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
-
-          {user?.role === "admin" && (
-            <SidebarGroup>
-              <SidebarGroupLabel className="text-[11px] uppercase tracking-wider text-violet-400/80">
-                Operator
-              </SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu>
-                  <SidebarMenuItem>
-                    <SidebarMenuButton
-                      render={<Link href="/admin" />}
-                      isActive={pathname.startsWith("/admin")}
-                      tooltip="Operations Suite"
-                      className={cn(
-                        pathname.startsWith("/admin")
-                          ? "bg-violet-500/20 text-violet-200 font-medium"
-                          : "text-violet-400 hover:text-violet-200 hover:bg-zinc-900"
-                      )}
-                    >
-                      <ShieldCheck />
-                      <span>Operations Suite</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                </SidebarMenu>
-              </SidebarGroupContent>
-            </SidebarGroup>
-          )}
         </SidebarContent>
 
         <SidebarFooter className="border-t border-zinc-800/80 p-2 space-y-2">
@@ -379,38 +435,96 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <SidebarInset className="bg-zinc-950 text-zinc-100">
         {/* Console Top Bar */}
         <header className="sticky top-0 z-20 flex h-14 shrink-0 items-center justify-between gap-3 border-b border-zinc-800/90 bg-zinc-950/90 px-4 backdrop-blur-md sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <SidebarTrigger className="text-zinc-400 hover:text-white" />
-            <Separator orientation="vertical" className="h-4 bg-zinc-800" />
-            <span className="text-sm font-medium text-zinc-200">
-              {pageTitle}
-            </span>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <SidebarTrigger className="text-zinc-400 hover:text-white md:hidden" />
+            <Separator
+              orientation="vertical"
+              className="h-4 bg-zinc-700 data-vertical:self-center md:hidden"
+            />
+            <Breadcrumb>
+              <BreadcrumbList className="flex-nowrap">
+                {resolvedBreadcrumbs.map((crumb, index) => {
+                  const isLast = index === resolvedBreadcrumbs.length - 1;
+                  return (
+                    <React.Fragment key={`${crumb.label}-${index}`}>
+                      {index > 0 && (
+                        <BreadcrumbSeparator className="hidden sm:inline-flex" />
+                      )}
+                      <BreadcrumbItem
+                        className={cn(
+                          !isLast && "hidden sm:inline-flex",
+                          isLast && "min-w-0"
+                        )}
+                      >
+                        {isLast ? (
+                          <BreadcrumbPage className="truncate font-medium">
+                            {crumb.label}
+                          </BreadcrumbPage>
+                        ) : crumb.href ? (
+                          <BreadcrumbLink render={<Link href={crumb.href} />}>
+                            {crumb.label}
+                          </BreadcrumbLink>
+                        ) : (
+                          <span>{crumb.label}</span>
+                        )}
+                      </BreadcrumbItem>
+                    </React.Fragment>
+                  );
+                })}
+              </BreadcrumbList>
+            </Breadcrumb>
           </div>
 
           <div className="flex items-center gap-2.5">
             {user && (
-              <Link
-                href="/billing"
-                className="hidden sm:flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/90 px-3 py-1.5 text-xs hover:border-emerald-500/40 transition-colors"
-              >
-                <span className="text-zinc-400">Balance</span>
-                <span className="font-mono font-semibold text-emerald-400 tabular-nums">
-                  {formatMicroUsd(user.balanceMicroUsd)}
-                </span>
-                {runwayHours !== null && (
-                  <Badge
-                    variant={runwayHours < 0.25 ? "red" : "default"}
-                    className="font-mono text-[10px]"
-                  >
-                    {runwayHours.toFixed(1)}h left
-                  </Badge>
-                )}
-              </Link>
+              <div className="hidden sm:flex items-center rounded-lg border border-zinc-800 bg-zinc-900/90 text-xs overflow-hidden">
+                <Link
+                  href="/billing"
+                  className="flex items-center gap-2 px-3 py-1.5 hover:bg-zinc-800/70 transition-colors"
+                >
+                  <span className="text-zinc-400">Balance</span>
+                  <span className="font-mono font-semibold text-emerald-400 tabular-nums">
+                    {formatMicroUsd(user.balanceMicroUsd)}
+                  </span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => openTopUpModal()}
+                  className="flex items-center gap-1 border-l border-zinc-800 bg-emerald-500/10 px-2.5 py-1.5 font-medium text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200 transition-colors cursor-pointer"
+                  title="Quick Top Up"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Top Up</span>
+                </button>
+              </div>
             )}
-            <ThemeToggle />
             <UserProfileMenu />
           </div>
         </header>
+
+        {user && runwayHours !== null && runwayHours < 0.25 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-red-500/30 bg-red-500/10 px-4 py-2 text-xs text-red-200 sm:px-6">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-red-400 shrink-0" />
+              <span>
+                Low credit runway ({Math.max(0, Math.round(runwayHours * 60))}{" "}
+                min left). Running pods auto-stop at $0.00.
+              </span>
+            </div>
+            <Button
+              size="sm"
+              className="h-7 px-3 text-xs"
+              onClick={() =>
+                openTopUpModal({
+                  reason:
+                    "Top up now to keep your active GPU pods running without interruption.",
+                })
+              }
+            >
+              Top Up Now
+            </Button>
+          </div>
+        )}
 
         <NotificationBar />
 

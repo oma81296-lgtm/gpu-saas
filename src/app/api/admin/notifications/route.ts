@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ID, Query } from "node-appwrite";
+import { ID, Permission, Query, Role } from "node-appwrite";
 import { z } from "zod";
 import { APPWRITE_CONFIG } from "@/lib/appwrite/config";
 import { createAdminAppwrite, requireAdmin } from "@/lib/appwrite/server";
@@ -46,6 +46,10 @@ export async function POST(req: NextRequest) {
       ? new Date(Date.now() + body.expiresInHours * 3_600_000).toISOString()
       : null;
 
+    const readPermissions = body.targetUserId
+      ? [Permission.read(Role.user(body.targetUserId))]
+      : [Permission.read(Role.users())];
+
     const doc = await databases.createDocument(
       APPWRITE_CONFIG.databaseId,
       APPWRITE_CONFIG.collections.notifications,
@@ -61,7 +65,8 @@ export async function POST(req: NextRequest) {
         dismissible: body.dismissible,
         expires_at: expiresAt,
         created_by: admin.email,
-      }
+      },
+      readPermissions
     );
 
     return NextResponse.json({ notification: doc }, { status: 201 });

@@ -4,18 +4,28 @@ import { ID, Query } from "node-appwrite";
 import { z } from "zod";
 import {
   APPWRITE_CONFIG,
+  BackupDoc,
   CuratedTemplateDoc,
   PodDoc,
   SshKeyDoc,
+  VolumeDoc,
 } from "@/lib/appwrite/config";
 import {
   AuthenticatedContext,
   createAdminAppwrite,
 } from "@/lib/appwrite/server";
+import { getSafeErrorMessage } from "@/lib/api-error";
 import { BRAND, microUsdToUsd, usdToMicroUsd } from "@/lib/brand";
 import { assertAllowedWorkload } from "@/lib/compliance";
 import { decodeGpuId, encodeGpuId } from "@/lib/gpu-id";
 import { applyLedgerTransaction } from "@/lib/ledger";
+import {
+  execCommandInPod,
+  getPlatformSshPublicKey,
+  isPlatformExecConfigured,
+  withPlatformSshKey,
+} from "@/lib/pod-exec";
+import { registerExtendedMcpTools } from "./extended-tools";
 import {
   createTemporaryTemplate,
   deleteLiumPod,
@@ -114,11 +124,31 @@ const FALLBACK_TEMPLATES: Array<
 function mapLiumStatus(status: string): PodDoc["status"] {
   const s = (status || "").toLowerCase();
   if (s === "running" || s === "active" || s === "ready") return "running";
-  if (s === "starting" || s === "creating" || s === "pending" || s === "pulling")
+  if (
+    s === "starting" ||
+    s === "creating" ||
+    s === "pending" ||
+    s === "pulling" ||
+    s === "provisioning" ||
+    s === "booting" ||
+    s === "initializing" ||
+    s === "scheduled"
+  ) {
     return "starting";
+  }
   if (s === "stopping" || s === "terminating") return "stopping";
   if (s === "failed" || s === "error") return "failed";
-  return "stopped";
+  if (
+    s === "stopped" ||
+    s === "terminated" ||
+    s === "deleted" ||
+    s === "completed" ||
+    s === "cancelled" ||
+    s === "expired"
+  ) {
+    return "stopped";
+  }
+  return "starting";
 }
 
 function parseImageAndTag(fullImage: string): { image: string; tag: string } {
@@ -258,7 +288,7 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
         });
       } catch (err) {
         return errorResult(
-          err instanceof Error ? err.message : "Failed to fetch balance"
+          getSafeErrorMessage(err, "Failed to fetch balance")
         );
       }
     }
@@ -344,7 +374,7 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
         });
       } catch (err) {
         return errorResult(
-          err instanceof Error ? err.message : "Failed to list GPUs"
+          getSafeErrorMessage(err, "Failed to list GPUs")
         );
       }
     }
@@ -371,7 +401,7 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
         });
       } catch (err) {
         return errorResult(
-          err instanceof Error ? err.message : "Failed to list templates"
+          getSafeErrorMessage(err, "Failed to list templates")
         );
       }
     }
@@ -464,7 +494,7 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
         });
       } catch (err) {
         return errorResult(
-          err instanceof Error ? err.message : "Failed to list pods"
+          getSafeErrorMessage(err, "Failed to list pods")
         );
       }
     }
@@ -537,7 +567,7 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
         return jsonText({ pod: formatPodForAgent(pod) });
       } catch (err) {
         return errorResult(
-          err instanceof Error ? err.message : "Failed to fetch pod"
+          getSafeErrorMessage(err, "Failed to fetch pod")
         );
       }
     }
@@ -598,6 +628,14 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
         .max(2000)
         .optional()
         .describe("Optional shell command to run on container startup"),
+      volume_id: z
+        .string()
+        .optional()
+        .describe("Optional persistent volumeId from list_volumes / create_volume to mount on launch"),
+      backup_id: z
+        .string()
+        .optional()
+        .describe("Optional completed backupId from list_backups to restore on launch"),
     },
     async (args) => {
       try {
@@ -647,6 +685,13 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
         }
 
         const gpuCount = args.gpu_count || node.availableGpuCount;
+        if (gpuCount < node.minRentableGpuCount || gpuCount > node.availableGpuCount) {
+          return errorResult(
+            node.minRentableGpuCount === node.availableGpuCount
+              ? `This node is only available as a full-host rental (${node.availableGpuCount}x ${node.gpuModel}).`
+              : `gpu_count must be between ${node.minRentableGpuCount} and ${node.availableGpuCount} for this node.`
+          );
+        }
         const wholesaleHrMicro = usdToMicroUsd(
           node.wholesalePricePerGpuHr * gpuCount
         );
@@ -662,7 +707,7 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
           );
         }
 
-        // 5. Auto-resolve user's SSH keys (or use ephemeral key for zero-SSH vibe coders)
+        // 5. Auto-resolve user's SSH keys + always inject platform SSH key for exec_in_pod
         const sshRes = await databases.listDocuments(
           databaseId,
           collections.sshKeys,
@@ -672,9 +717,10 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
           (k) => k.public_key
         );
         const usedFallbackSshKey = savedSshKeys.length === 0;
-        const publicKeys = usedFallbackSshKey
-          ? [generateEphemeralSshPublicKey()]
+        const baseKeys = usedFallbackSshKey
+          ? [getPlatformSshPublicKey() || generateEphemeralSshPublicKey()]
           : savedSshKeys;
+        const publicKeys = withPlatformSshKey(baseKeys);
 
         // 6. Resolve template
         let resolvedTemplateId = "";
@@ -735,11 +781,48 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
           resolvedTemplateId = tempTpl.id;
         }
 
+        // 6b. Optional persistent volume & backup restore (ownership checked)
+        let resolvedLiumVolumeId: string | undefined;
+        if (args.volume_id) {
+          const volDoc = (await databases.getDocument(
+            databaseId,
+            collections.volumes,
+            args.volume_id
+          )) as unknown as VolumeDoc;
+          if (volDoc.user_id !== ctx.userId || volDoc.status !== "active") {
+            return errorResult(
+              "Selected persistent volume is invalid or unavailable."
+            );
+          }
+          resolvedLiumVolumeId = volDoc.lium_volume_id;
+        }
+
+        let resolvedLiumBackupLogId: string | undefined;
+        if (args.backup_id) {
+          const backupDoc = (await databases.getDocument(
+            databaseId,
+            collections.backups,
+            args.backup_id
+          )) as unknown as BackupDoc;
+          if (
+            backupDoc.user_id !== ctx.userId ||
+            backupDoc.status !== "completed"
+          ) {
+            return errorResult(
+              "Selected backup is invalid or not completed yet."
+            );
+          }
+          resolvedLiumBackupLogId = backupDoc.lium_backup_log_id;
+        }
+
         // 7. Rent on Lium
         const liumPod = await rentPod(node.id, ctx.userId, {
           pod_name: args.pod_name,
           template_id: resolvedTemplateId,
           gpu_count: gpuCount,
+          volume_id: resolvedLiumVolumeId,
+          backup_log_id: resolvedLiumBackupLogId,
+          restore_path: resolvedLiumBackupLogId ? "/root/restored" : undefined,
           user_public_key: publicKeys,
           enable_jupyter: args.enable_jupyter ?? true,
           expected_price_per_gpu_hour: node.wholesalePricePerGpuHr,
@@ -789,7 +872,7 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
         });
       } catch (err) {
         return errorResult(
-          err instanceof Error ? err.message : "Failed to deploy pod"
+          getSafeErrorMessage(err, "Failed to deploy pod")
         );
       }
     }
@@ -873,11 +956,128 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
         });
       } catch (err) {
         return errorResult(
-          err instanceof Error ? err.message : "Failed to stop pod"
+          getSafeErrorMessage(err, "Failed to stop pod")
         );
       }
     }
   );
+
+  // 8. exec_in_pod
+  server.tool(
+    "exec_in_pod",
+    `Run a shell command directly inside a running ${BRAND.name} GPU pod (zero-terminal control: check nvidia-smi, inspect files/logs, run quick scripts, or launch background jobs). Maximum synchronous wait is 25s (default 20s). For commands that take longer than ~20s (pip installs, large git clones, model downloads, training runs, or servers), start them in the background (e.g. 'nohup pip install ... > /tmp/job.log 2>&1 < /dev/null &') so the call returns immediately, then inspect '/tmp/job.log' in a follow-up call.`,
+    {
+      pod_id: z
+        .string()
+        .min(1)
+        .describe("The podId returned by deploy_pod or list_pods"),
+      command: z
+        .string()
+        .trim()
+        .min(1)
+        .max(8000)
+        .describe("Shell command to execute inside the pod (runs via bash/sh)"),
+      timeout_sec: z
+        .number()
+        .int()
+        .min(1)
+        .max(25)
+        .optional()
+        .default(20)
+        .describe("Synchronous timeout in seconds (1-25, default 20). Use background 'nohup ... &' for longer jobs."),
+    },
+    async (args) => {
+      try {
+        if (!isPlatformExecConfigured()) {
+          return errorResult(
+            "exec_in_pod is not configured on this server (missing PLATFORM_SSH_PRIVATE_KEY)."
+          );
+        }
+
+        assertAllowedWorkload({ startupCommands: args.command });
+
+        const { databases } = createAdminAppwrite();
+        const pod = (await databases.getDocument(
+          APPWRITE_CONFIG.databaseId,
+          APPWRITE_CONFIG.collections.pods,
+          args.pod_id
+        )) as unknown as PodDoc;
+
+        if (pod.user_id !== ctx.userId) {
+          return errorResult("Pod not found or access denied.");
+        }
+
+        if (
+          pod.status === "stopped" ||
+          pod.status === "failed" ||
+          pod.status === "fault_closed"
+        ) {
+          return errorResult(
+            `Pod '${pod.name}' is ${pod.status} and cannot execute commands.`
+          );
+        }
+
+        let sshCommand = pod.ssh_command || null;
+        if ((!sshCommand || pod.status === "starting") && isLiumConfigured()) {
+          try {
+            const live = await getLiumPod(pod.lium_pod_id);
+            sshCommand =
+              live.ssh_connect_cmd || live.starting_ssh_connect_cmd || null;
+            if (sshCommand) {
+              await databases.updateDocument(
+                APPWRITE_CONFIG.databaseId,
+                APPWRITE_CONFIG.collections.pods,
+                pod.$id,
+                {
+                  status: mapLiumStatus(live.status),
+                  ssh_command: sshCommand,
+                  jupyter_url: live.jupyter_url || pod.jupyter_url || null,
+                }
+              );
+            }
+          } catch {
+            // handled below
+          }
+        }
+
+        if (!sshCommand) {
+          return errorResult(
+            "Pod SSH endpoint is not ready yet. Wait 10-20 seconds for the pod to finish starting, then retry."
+          );
+        }
+
+        const result = await execCommandInPod({
+          sshCommand,
+          command: args.command,
+          timeoutMs: (args.timeout_sec ?? 20) * 1000,
+        });
+
+        return jsonText({
+          podId: pod.$id,
+          podName: pod.name,
+          exitCode: result.exitCode,
+          timedOut: result.timedOut,
+          truncated: result.truncated,
+          durationMs: result.durationMs,
+          reusedConnection: Boolean(result.reusedConnection),
+          stdout: result.stdout,
+          stderr: result.stderr,
+          ...(result.timedOut
+            ? {
+                hint: "Command exceeded synchronous wait limit (max 25s). For longer tasks, run in the background with 'nohup <cmd> > /tmp/job.log 2>&1 < /dev/null &' and poll '/tmp/job.log'.",
+              }
+            : {}),
+        });
+      } catch (err) {
+        return errorResult(
+          getSafeErrorMessage(err, "Failed to execute command in pod")
+        );
+      }
+    }
+  );
+
+  // Register extended pricing, quote, billing, recovery, volume & backup tools
+  registerExtendedMcpTools(server, ctx);
 
   return server;
 }

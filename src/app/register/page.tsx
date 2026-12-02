@@ -5,8 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ID } from "appwrite";
 import { toast } from "sonner";
-import { AlertCircle, Loader2, X, Zap } from "lucide-react";
-import { BRAND } from "@/lib/brand";
+import { AlertCircle, ArrowRight, Loader2, X } from "lucide-react";
 import {
   getBrowserAccount,
   isAppwriteClientConfigured,
@@ -18,12 +17,42 @@ import {
 } from "@/lib/appwrite/oauth";
 import { useAuth } from "@/components/auth-provider";
 import { OAuthButtons } from "@/components/auth/oauth-buttons";
+import { BrandLogo } from "@/components/brand-logo";
 import { Button, Card, Input, Label } from "@/components/ui/primitives";
+
+const COMPLIANCE_REQUIRED_MSG =
+  "Please accept the Terms of Service, Acceptable Use Policy, and Export Control terms to continue.";
+
+async function createEmailSessionReplacingStale(
+  email: string,
+  password: string
+): Promise<void> {
+  const account = getBrowserAccount();
+  try {
+    await account.createEmailPasswordSession(email, password);
+  } catch (err) {
+    const code =
+      typeof err === "object" && err !== null && "type" in err
+        ? String((err as { type?: unknown }).type)
+        : "";
+    const message = err instanceof Error ? err.message.toLowerCase() : "";
+
+    if (
+      code === "user_session_already_exists" ||
+      message.includes("session is active")
+    ) {
+      await account.deleteSession("current").catch(() => {});
+      await account.createEmailPasswordSession(email, password);
+      return;
+    }
+    throw err;
+  }
+}
 
 function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { refreshProfile } = useAuth();
+  const { user, loading: authLoading, refreshProfile } = useAuth();
 
   const rawNext = searchParams.get("next") || "";
   const safeNext = sanitizeNextPath(rawNext, "/console");
@@ -41,14 +70,19 @@ function RegisterForm() {
     getOAuthErrorMessage(oauthErrorParam, oauthProviderParam)
   );
 
+  function ensureComplianceAccepted(): boolean {
+    if (!acceptedCompliance) {
+      setFormError(COMPLIANCE_REQUIRED_MSG);
+      toast.error(COMPLIANCE_REQUIRED_MSG);
+      return false;
+    }
+    return true;
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setFormError(null);
-    if (!acceptedCompliance) {
-      const msg =
-        "Please accept the Terms of Service, Acceptable Use Policy, and Export Control terms.";
-      setFormError(msg);
-      toast.error(msg);
+    if (!ensureComplianceAccepted()) {
       return;
     }
     if (!isAppwriteClientConfigured()) {
@@ -61,10 +95,37 @@ function RegisterForm() {
     setSubmitting(true);
     try {
       const account = getBrowserAccount();
-      await account.create(ID.unique(), email.trim(), password, name.trim());
-      await account.createEmailPasswordSession(email.trim(), password);
-      await refreshProfile();
-      toast.success("Account created! Top up credits to launch your first GPU.");
+      const trimmedEmail = email.trim();
+      const trimmedName = name.trim();
+      await account.create(ID.unique(), trimmedEmail, password, trimmedName);
+      await createEmailSessionReplacingStale(trimmedEmail, password);
+
+      // Fire-and-forget email verification link (non-blocking if SMTP is unconfigured)
+      void account
+        .createVerification(`${window.location.origin}/verify-email`)
+        .catch(() => {});
+
+      const status = await refreshProfile();
+      if (status === "mfa_required") {
+        toast.info("Enter your 2FA verification code to finish signing in.");
+        router.push(
+          safeNext !== "/console"
+            ? `/mfa-challenge?next=${encodeURIComponent(safeNext)}`
+            : "/mfa-challenge"
+        );
+        return;
+      }
+      if (status !== "authenticated") {
+        const msg =
+          "Your account was created, but we couldn't initialize your session. Please try signing in.";
+        setFormError(msg);
+        toast.error(msg);
+        return;
+      }
+
+      toast.success(
+        "Account created! Check your inbox to verify your email, and top up credits to launch your first GPU."
+      );
       router.push(safeNext);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Registration failed";
@@ -81,17 +142,34 @@ function RegisterForm() {
     <div className="min-h-screen bg-zinc-950 flex items-center justify-center px-4 py-10">
       <Card className="w-full max-w-md p-6 space-y-6">
         <div className="text-center space-y-2">
-          <Link href="/" className="inline-flex items-center gap-2 font-semibold">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-              <Zap className="h-4 w-4" />
-            </span>
-            <span className="text-lg text-white">{BRAND.name}</span>
-          </Link>
+          <BrandLogo href="/" size="md" wordmarkClassName="[&>span]:text-lg" />
           <h1 className="text-xl font-semibold text-white">Create your account</h1>
           <p className="text-xs text-zinc-400">
             Starts at $0 balance. Top up prepaid credits anytime—no subscriptions.
           </p>
         </div>
+
+        {!authLoading && user && (
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-emerald-300">
+                Signed in as {user.email}
+              </p>
+              <p className="text-[11px] text-zinc-400 truncate">
+                Your session is active. Continue straight to the console.
+              </p>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => router.push(safeNext)}
+              className="shrink-0"
+            >
+              Continue
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        )}
 
         {formError && (
           <div
@@ -111,10 +189,47 @@ function RegisterForm() {
           </div>
         )}
 
+        <label className="flex items-start gap-2.5 rounded-xl border border-zinc-800/80 bg-zinc-900/40 p-3 text-xs text-zinc-400 cursor-pointer leading-relaxed">
+          <input
+            type="checkbox"
+            required
+            disabled={isBusy}
+            checked={acceptedCompliance}
+            onChange={(e) => {
+              setAcceptedCompliance(e.target.checked);
+              if (e.target.checked && formError === COMPLIANCE_REQUIRED_MSG) {
+                setFormError(null);
+              }
+            }}
+            className="mt-0.5 accent-emerald-500"
+          />
+          <span>
+            I agree to the{" "}
+            <Link href="/terms" className="text-emerald-400 hover:underline">
+              Terms
+            </Link>
+            ,{" "}
+            <Link href="/privacy" className="text-emerald-400 hover:underline">
+              Privacy Policy
+            </Link>
+            ,{" "}
+            <Link href="/refunds" className="text-emerald-400 hover:underline">
+              Refund Policy
+            </Link>
+            , and{" "}
+            <Link href="/aup" className="text-emerald-400 hover:underline">
+              Acceptable Use &amp; Export Control Policy
+            </Link>{" "}
+            (no crypto mining, no prohibited workloads, and not in a sanctioned
+            jurisdiction).
+          </span>
+        </label>
+
         <OAuthButtons
           source="register"
           next={safeNext}
           disabled={submitting}
+          onBeforeStart={() => ensureComplianceAccepted()}
           onError={(msg) => setFormError(msg)}
           onLoadingChange={(p) => {
             if (p) setFormError(null);
@@ -167,36 +282,6 @@ function RegisterForm() {
               placeholder="••••••••"
             />
           </div>
-          <label className="flex items-start gap-2.5 text-xs text-zinc-400 cursor-pointer leading-relaxed">
-            <input
-              type="checkbox"
-              required
-              disabled={isBusy}
-              checked={acceptedCompliance}
-              onChange={(e) => setAcceptedCompliance(e.target.checked)}
-              className="mt-0.5 accent-emerald-500"
-            />
-            <span>
-              I agree to the{" "}
-              <Link href="/terms" className="text-emerald-400 hover:underline">
-                Terms
-              </Link>
-              ,{" "}
-              <Link href="/privacy" className="text-emerald-400 hover:underline">
-                Privacy Policy
-              </Link>
-              ,{" "}
-              <Link href="/refunds" className="text-emerald-400 hover:underline">
-                Refund Policy
-              </Link>
-              , and{" "}
-              <Link href="/aup" className="text-emerald-400 hover:underline">
-                Acceptable Use &amp; Export Control Policy
-              </Link>{" "}
-              (no crypto mining, no prohibited workloads, and not in a sanctioned
-              jurisdiction).
-            </span>
-          </label>
           <Button
             type="submit"
             className="w-full"

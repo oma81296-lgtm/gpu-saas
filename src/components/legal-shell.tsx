@@ -1,7 +1,8 @@
 import React from "react";
 import Link from "next/link";
-import { ArrowLeft, Zap } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { BRAND } from "@/lib/brand";
+import { BrandLogo } from "./brand-logo";
 import { ThemeToggle } from "./theme-toggle";
 
 export function LegalShell({
@@ -17,12 +18,7 @@ export function LegalShell({
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col">
       <header className="border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur-md">
         <div className="flex h-16 w-full items-center justify-between px-4 sm:px-6 lg:px-8">
-          <Link href="/" className="flex items-center gap-2.5 font-semibold">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
-              <Zap className="h-4 w-4" />
-            </span>
-            <span className="text-lg text-white">{BRAND.name}</span>
-          </Link>
+          <BrandLogo href="/" size="md" wordmarkClassName="[&>span]:text-lg" />
           <div className="flex items-center gap-3">
             <Link
               href="/console"

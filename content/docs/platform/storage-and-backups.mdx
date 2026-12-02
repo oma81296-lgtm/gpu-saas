@@ -1,0 +1,27 @@
+---
+title: Storage & Backups
+description: Persist model weights and datasets across pod restarts with Persistent Volumes and Pod Backups.
+---
+
+Container root filesystems are ephemeral—when a pod is terminated, unsaved files inside the container are removed. VoltGPU provides two ways to keep your data safe: **Persistent Volumes** and **Pod Backups**.
+
+## Persistent Volumes
+
+Persistent volumes are network-backed storage volumes that survive pod termination and can be mounted on new pods.
+
+- Create and manage volumes on the [Volumes](/volumes) page (or via `POST /api/volumes` / MCP `create_volume`).
+- Attach an active volume to any pod at launch by selecting it in the deploy drawer (or passing `volumeId` / `volume_id`).
+- Volume names must be 2–64 characters using letters, numbers, dots, underscores, or hyphens (e.g., `models-cache`).
+- A positive credit balance is required to create persistent volumes. Storage is metered based on used GB.
+
+## Pod Backups & Restore
+
+Backups capture a snapshot of a running pod's `/root` directory so you can pause work and resume on another GPU later.
+
+1. **Create a Backup**: While a pod is `running`, trigger a snapshot from [Backups](/backups), `POST /api/pods/:id/backup`, or MCP `create_backup`.
+2. **Wait for Completion**: Monitor the snapshot status (`in_progress` → `completed`) before stopping the source pod.
+3. **Restore on Launch**: When deploying a new pod, select the completed backup (or pass `backupId` / `backup_id`). VoltGPU restores your files to `/root` (or a custom subdirectory under `/root/`).
+
+<Callout type="info">
+  Always verify a backup reaches `completed` status before terminating the source pod.
+</Callout>

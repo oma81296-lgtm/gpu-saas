@@ -11,10 +11,22 @@ export interface LedgerEntryInput {
   note?: string;
 }
 
+function isDuplicateKeyError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const e = err as { code?: number; type?: string; message?: string };
+  return (
+    e.code === 409 ||
+    e.type === "document_already_exists" ||
+    (typeof e.message === "string" &&
+      e.message.toLowerCase().includes("already exists"))
+  );
+}
+
 /**
  * Records an immutable ledger entry and updates the user's cached balance.
- * If `referenceId` already exists, returns `{ duplicate: true }` without
- * modifying the balance (idempotent for Creem webhooks & 1-min metering).
+ * Enforces idempotency both via pre-check and Appwrite's unique index on
+ * `reference_id` (catching 409 BEFORE modifying `user_profiles`), preventing
+ * double-credit races between concurrent webhooks and client verification calls.
  */
 export async function applyLedgerTransaction(input: LedgerEntryInput): Promise<{
   duplicate: boolean;
@@ -51,22 +63,41 @@ export async function applyLedgerTransaction(input: LedgerEntryInput): Promise<{
   }
 
   const profile = profileRes.documents[0] as unknown as UserProfileDoc;
-  const newBalance = profile.balance_micro_usd + Math.trunc(input.amountMicroUsd);
+  const delta = Math.trunc(input.amountMicroUsd);
+  const newBalance = profile.balance_micro_usd + delta;
 
-  const entry = (await databases.createDocument(
-    databaseId,
-    collections.creditLedger,
-    ID.unique(),
-    {
-      user_id: input.userId,
-      type: input.type,
-      amount_micro_usd: Math.trunc(input.amountMicroUsd),
-      balance_after_micro_usd: newBalance,
-      reference_id: input.referenceId || null,
-      pod_id: input.podId || null,
-      note: input.note || null,
+  let entry: CreditLedgerDoc;
+  try {
+    entry = (await databases.createDocument(
+      databaseId,
+      collections.creditLedger,
+      ID.unique(),
+      {
+        user_id: input.userId,
+        type: input.type,
+        amount_micro_usd: delta,
+        balance_after_micro_usd: newBalance,
+        reference_id: input.referenceId || null,
+        pod_id: input.podId || null,
+        note: input.note || null,
+      }
+    )) as unknown as CreditLedgerDoc;
+  } catch (err) {
+    if (input.referenceId && isDuplicateKeyError(err)) {
+      const existing = await databases.listDocuments(
+        databaseId,
+        collections.creditLedger,
+        [Query.equal("reference_id", input.referenceId), Query.limit(1)]
+      );
+      const doc = existing.documents[0] as unknown as CreditLedgerDoc | undefined;
+      return {
+        duplicate: true,
+        balanceMicroUsd: doc?.balance_after_micro_usd ?? profile.balance_micro_usd,
+        entry: doc,
+      };
     }
-  )) as unknown as CreditLedgerDoc;
+    throw err;
+  }
 
   await databases.updateDocument(
     databaseId,
@@ -74,7 +105,7 @@ export async function applyLedgerTransaction(input: LedgerEntryInput): Promise<{
     profile.$id,
     {
       balance_micro_usd: newBalance,
-      ...(input.amountMicroUsd > 0 ? { low_balance_warned_at: null } : {}),
+      ...(delta > 0 ? { low_balance_warned_at: null } : {}),
     }
   );
 
