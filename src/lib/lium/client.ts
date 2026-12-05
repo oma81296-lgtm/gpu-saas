@@ -114,65 +114,87 @@ async function liumFetch<T>(
 
 // ---------------------------------------------------------------------------
 // 60-second in-memory cache for Public Nodes Feed (60 req/min IP limit)
+// with in-flight promise deduplication and force-refresh cooldown
 // ---------------------------------------------------------------------------
 let cachedNodes: { data: LiumPublicNodesResponse; fetchedAt: number } | null =
   null;
+let inFlightNodesFetch: Promise<LiumPublicNodesResponse> | null = null;
 const NODES_TTL_MS = 60_000;
+const FORCE_REFRESH_COOLDOWN_MS = 10_000;
 
 export async function fetchPublicNodes(
   forceRefresh = false
 ): Promise<LiumPublicNodesResponse> {
   const now = Date.now();
-  if (!forceRefresh && cachedNodes && now - cachedNodes.fetchedAt < NODES_TTL_MS) {
-    return cachedNodes.data;
+  if (cachedNodes) {
+    const ageMs = now - cachedNodes.fetchedAt;
+    if (!forceRefresh && ageMs < NODES_TTL_MS) {
+      return cachedNodes.data;
+    }
+    // Enforce a minimum cooldown on forceRefresh so unauthenticated ?refresh=1
+    // calls cannot exhaust Lium's 60 req/min per-IP rate limit.
+    if (forceRefresh && ageMs < FORCE_REFRESH_COOLDOWN_MS) {
+      return cachedNodes.data;
+    }
   }
 
-  const publicNodesPromise = liumFetch<LiumPublicNodesResponse>(
-    "/public/v1/nodes",
-    { requireAuth: false }
-  );
+  // Coalesce concurrent cold-cache or refresh requests into a single upstream call
+  if (inFlightNodesFetch) {
+    return inFlightNodesFetch;
+  }
 
-  // Enrich with authenticated /executors metadata (removal_at, scheduled_notice)
-  // so nodes scheduled for removal or maintenance can be filtered out server-side.
-  const executorsPromise = isLiumConfigured()
-    ? liumFetch<LiumExecutorDetail[] | { executors?: LiumExecutorDetail[] }>(
-        "/executors?size=1000"
-      ).catch(() => null)
-    : Promise.resolve(null);
+  inFlightNodesFetch = (async () => {
+    const publicNodesPromise = liumFetch<LiumPublicNodesResponse>(
+      "/public/v1/nodes",
+      { requireAuth: false }
+    );
 
-  const [data, executorsRaw] = await Promise.all([
-    publicNodesPromise,
-    executorsPromise,
-  ]);
+    // Enrich with authenticated /executors metadata (removal_at, scheduled_notice)
+    // so nodes scheduled for removal or maintenance can be filtered out server-side.
+    const executorsPromise = isLiumConfigured()
+      ? liumFetch<LiumExecutorDetail[] | { executors?: LiumExecutorDetail[] }>(
+          "/executors?size=1000"
+        ).catch(() => null)
+      : Promise.resolve(null);
 
-  const executorList = Array.isArray(executorsRaw)
-    ? executorsRaw
-    : executorsRaw?.executors || [];
+    const [data, executorsRaw] = await Promise.all([
+      publicNodesPromise,
+      executorsPromise,
+    ]);
 
-  if (executorList.length > 0 && Array.isArray(data.nodes)) {
-    const removalMetaById = new Map<
-      string,
-      Pick<LiumExecutorDetail, "removal_at" | "scheduled_notice">
-    >();
-    for (const ex of executorList) {
-      if (ex?.id && (ex.removal_at || ex.scheduled_notice)) {
-        removalMetaById.set(ex.id, {
-          removal_at: ex.removal_at ?? null,
-          scheduled_notice: ex.scheduled_notice ?? null,
+    const executorList = Array.isArray(executorsRaw)
+      ? executorsRaw
+      : executorsRaw?.executors || [];
+
+    if (executorList.length > 0 && Array.isArray(data.nodes)) {
+      const removalMetaById = new Map<
+        string,
+        Pick<LiumExecutorDetail, "removal_at" | "scheduled_notice">
+      >();
+      for (const ex of executorList) {
+        if (ex?.id && (ex.removal_at || ex.scheduled_notice)) {
+          removalMetaById.set(ex.id, {
+            removal_at: ex.removal_at ?? null,
+            scheduled_notice: ex.scheduled_notice ?? null,
+          });
+        }
+      }
+
+      if (removalMetaById.size > 0) {
+        data.nodes = data.nodes.map((node) => {
+          const meta = removalMetaById.get(node.id);
+          return meta ? { ...node, ...meta } : node;
         });
       }
     }
 
-    if (removalMetaById.size > 0) {
-      data.nodes = data.nodes.map((node) => {
-        const meta = removalMetaById.get(node.id);
-        return meta ? { ...node, ...meta } : node;
-      });
-    }
-  }
+    cachedNodes = { data, fetchedAt: Date.now() };
+    return data;
+  })().finally(() => {
+    inFlightNodesFetch = null;
+  });
 
-  cachedNodes = { data, fetchedAt: now };
-  return data;
+  return inFlightNodesFetch;
 }
 
 // ---------------------------------------------------------------------------
@@ -261,6 +283,14 @@ export async function createTemporaryTemplate(
   });
 }
 
+export async function getLiumTemplate(
+  templateId: string
+): Promise<Record<string, unknown>> {
+  return liumFetch<Record<string, unknown>>(
+    `/templates/${encodeURIComponent(templateId)}`
+  );
+}
+
 export async function listLiumPods(): Promise<LiumPod[]> {
   try {
     const data = await liumFetch<LiumPod[] | { pods?: LiumPod[] }>("/pods");
@@ -277,6 +307,19 @@ export async function listLiumPods(): Promise<LiumPod[]> {
 
 export async function getLiumPod(podId: string): Promise<LiumPod> {
   return liumFetch<LiumPod>(`/pods/${encodeURIComponent(podId)}`);
+}
+
+export async function editLiumPod(
+  podId: string,
+  payload: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  return liumFetch<Record<string, unknown>>(
+    `/pods/${encodeURIComponent(podId)}`,
+    {
+      method: "PUT",
+      body: payload,
+    }
+  );
 }
 
 export async function rebootLiumPod(podId: string): Promise<unknown> {
@@ -324,6 +367,75 @@ export async function getPodGpuUtilization(
   } catch {
     return null;
   }
+}
+
+export interface LiumPodEvent {
+  id: string;
+  created_at?: string | null;
+  event_type?: string | null;
+  sub_event_type?: string | null;
+  pod_id?: string | null;
+  pod_name?: string | null;
+  actor?: string | null;
+  from_status?: string | null;
+  to_status?: string | null;
+  reason?: string | null;
+  detail?: unknown;
+  error?: string | null;
+}
+
+export async function getPodEvents(podId: string): Promise<LiumPodEvent[]> {
+  const data = await liumFetch<LiumPodEvent[] | { events?: LiumPodEvent[] }>(
+    `/pods/${encodeURIComponent(podId)}/events`
+  );
+  if (Array.isArray(data)) return data;
+  return data.events || [];
+}
+
+export async function fetchPodLogsStream(
+  podId: string,
+  options: { tail?: number; follow?: boolean; signal?: AbortSignal } = {}
+): Promise<Response> {
+  const { tail = 200, follow = false, signal } = options;
+  const qs = new URLSearchParams({
+    tail: String(Math.max(1, Math.min(2000, Math.trunc(tail)))),
+    follow: follow ? "true" : "false",
+  });
+
+  const res = await fetch(
+    `${LIUM_BASE}/pods/${encodeURIComponent(podId)}/logs?${qs.toString()}`,
+    {
+      method: "GET",
+      headers: {
+        Accept: "text/event-stream, text/plain, application/json",
+        "X-API-Key": getLiumApiKey(),
+      },
+      cache: "no-store",
+      signal,
+    }
+  );
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    let json: Record<string, unknown> | null = null;
+    try {
+      json = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+    } catch {
+      json = null;
+    }
+    const errObj = (json?.error as Record<string, string> | undefined) || {};
+    const msg =
+      errObj.message ||
+      (typeof json?.message === "string" ? json.message : null) ||
+      `Upstream compute API error (${res.status})`;
+    throw new LiumApiError(msg, res.status, {
+      code: errObj.code,
+      hint: errObj.hint,
+      request_id: errObj.request_id || (json?.request_id as string | undefined),
+    });
+  }
+
+  return res;
 }
 
 // ---------------------------------------------------------------------------
@@ -415,11 +527,28 @@ export async function getLiumVolumeCosts(params: {
 export async function getPodBackupConfigs(
   podId: string
 ): Promise<LiumBackupConfig[]> {
-  const data = await liumFetch<
-    LiumBackupConfig[] | { data?: LiumBackupConfig[]; configs?: LiumBackupConfig[] }
-  >(`/backup-configs/pod/${encodeURIComponent(podId)}`);
-  if (Array.isArray(data)) return data;
-  return data.configs || data.data || [];
+  try {
+    const data = await liumFetch<
+      | LiumBackupConfig
+      | LiumBackupConfig[]
+      | { data?: LiumBackupConfig[]; configs?: LiumBackupConfig[] }
+    >(`/backup-configs/pod/${encodeURIComponent(podId)}`);
+    if (Array.isArray(data)) return data;
+    if (data && typeof data === "object") {
+      if ("configs" in data && Array.isArray(data.configs)) return data.configs;
+      if ("data" in data && Array.isArray(data.data)) return data.data;
+      if ("id" in data && typeof data.id === "string" && data.id) {
+        return [data as LiumBackupConfig];
+      }
+    }
+    return [];
+  } catch (err) {
+    // Lium returns 404 "Backup configuration not found" when a pod has no schedule configured yet
+    if (err instanceof LiumApiError && err.status === 404) {
+      return [];
+    }
+    throw err;
+  }
 }
 
 export async function createBackupConfig(payload: {
@@ -434,6 +563,23 @@ export async function createBackupConfig(payload: {
   });
 }
 
+export async function updateBackupConfig(
+  configId: string,
+  payload: {
+    backup_path: string;
+    backup_frequency_hours: number;
+    retention_days: number;
+  }
+): Promise<LiumBackupConfig> {
+  return liumFetch<LiumBackupConfig>(
+    `/backup-configs/${encodeURIComponent(configId)}`,
+    {
+      method: "PUT",
+      body: payload,
+    }
+  );
+}
+
 export async function deleteBackupConfig(configId: string): Promise<unknown> {
   return liumFetch(`/backup-configs/${encodeURIComponent(configId)}`, {
     method: "DELETE",
@@ -444,16 +590,44 @@ export async function triggerPodBackup(
   podId: string,
   payload?: { name?: string; description?: string }
 ): Promise<LiumBackupLog> {
-  const raw = await liumFetch<
-    Partial<LiumBackupLog> & {
-      backup_log_id?: string;
-      backup_id?: string;
-      log_id?: string;
+  type RawTriggerResponse = Partial<LiumBackupLog> & {
+    backup_log_id?: string;
+    backup_id?: string;
+    log_id?: string;
+  };
+
+  const callTrigger = () =>
+    liumFetch<RawTriggerResponse>(
+      `/pods/${encodeURIComponent(podId)}/backup`,
+      {
+        method: "POST",
+        body: payload || {},
+      }
+    );
+
+  let raw: RawTriggerResponse;
+  try {
+    raw = await callTrigger();
+  } catch (err) {
+    // Lium requires a BackupConfiguration on the pod before a manual snapshot can run.
+    // If none exists yet (e.g. pod was launched with enable_backups=false), create a
+    // default /root backup configuration and retry once.
+    if (
+      err instanceof LiumApiError &&
+      err.status === 404 &&
+      /backup\s+config/i.test(err.message)
+    ) {
+      await createBackupConfig({
+        pod_id: podId,
+        backup_path: "/root",
+        backup_frequency_hours: 168,
+        retention_days: 7,
+      });
+      raw = await callTrigger();
+    } else {
+      throw err;
     }
-  >(`/pods/${encodeURIComponent(podId)}/backup`, {
-    method: "POST",
-    body: payload || {},
-  });
+  }
 
   const resolvedId =
     raw?.id || raw?.backup_log_id || raw?.backup_id || raw?.log_id || null;

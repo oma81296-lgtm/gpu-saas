@@ -94,6 +94,7 @@ const PORT_HINTS: Record<number, string> = {
   8000: "API",
   8080: "Web",
   8188: "ComfyUI",
+  8675: "AI Toolkit",
   8888: "Jupyter",
 };
 
@@ -338,6 +339,8 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
   const hasEnoughCredits = user
     ? user.balanceMicroUsd >= minBufferMicro
     : false;
+  const maxConcurrentPods = user ? (user.maxConcurrentPods ?? 2) : 2;
+  const isAtPodQuota = user ? user.activePodCount >= maxConcurrentPods : false;
   const shortfallMicro = user
     ? Math.max(0, minBufferMicro - user.balanceMicroUsd)
     : 0;
@@ -504,15 +507,32 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as {
+        error?: string;
+        pod?: { $id?: string };
+        appAuthToken?: string;
+      };
       if (!res.ok) {
         throw new Error(data.error || "Failed to launch pod");
+      }
+
+      if (data.appAuthToken && data.pod?.$id) {
+        try {
+          window.sessionStorage.setItem(
+            `voltgpu:app-auth:${data.pod.$id}`,
+            data.appAuthToken
+          );
+        } catch {
+          // ignore storage quota errors
+        }
       }
 
       toast.success(`Pod "${podNameTrimmed}" is provisioning!`);
       await refreshProfile();
       onClose();
-      router.push("/pods");
+      router.push(
+        data.appAuthToken && data.pod?.$id ? `/pods/${data.pod.$id}` : "/pods"
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Launch failed");
       setLaunching(false);
@@ -1689,6 +1709,33 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
           )}
         </div>
 
+        {/* Persistent quota warning banner (visible across all steps right above footer actions) */}
+        {user && isAtPodQuota && (
+          <div className="px-5 sm:px-6 py-2.5 border-t border-amber-500/30 bg-amber-500/10 text-xs text-amber-200 flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Concurrent pod limit reached ({user.activePodCount} /{" "}
+              {maxConcurrentPods} active). Terminate an existing pod or contact
+              support to raise your quota.
+            </span>
+            <div className="flex items-center gap-3 shrink-0">
+              <Link
+                href="/pods"
+                onClick={onClose}
+                className="underline font-medium text-amber-100 hover:text-white"
+              >
+                Manage Pods
+              </Link>
+              <Link
+                href="/tickets?new=1&category=quota_increase"
+                onClick={onClose}
+                className="underline font-medium text-amber-100 hover:text-white"
+              >
+                Request Increase
+              </Link>
+            </div>
+          </div>
+        )}
+
         {/* Persistent Footer Bar */}
         <div className="px-5 sm:px-6 py-3.5 border-t border-zinc-800/90 bg-zinc-900/40 flex items-center justify-end gap-2.5">
           <div className="flex items-center gap-2.5 w-full sm:w-auto justify-end">
@@ -1720,6 +1767,17 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
               >
                 Continue
                 <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+            ) : user && isAtPodQuota ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  onClose();
+                  router.push("/pods");
+                }}
+              >
+                Manage Active Pods
               </Button>
             ) : user && !hasEnoughCredits ? (
               <Button

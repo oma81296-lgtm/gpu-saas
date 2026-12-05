@@ -311,6 +311,7 @@ async function main() {
       { key: "ssh_command", type: "string", size: 512, required: false },
       { key: "jupyter_url", type: "string", size: 512, required: false },
       { key: "ports_json", type: "string", size: 4096, required: false },
+      { key: "app_auth_token", type: "string", size: 128, required: false },
       { key: "started_at", type: "datetime", required: true },
       { key: "last_billed_at", type: "datetime", required: true },
       { key: "stopped_at", type: "datetime", required: false },
@@ -469,6 +470,7 @@ async function main() {
       { key: "alert_user_signups", type: "boolean", required: false, default: true },
       { key: "alert_pod_faults", type: "boolean", required: false, default: true },
       { key: "alert_daily_digest", type: "boolean", required: false, default: true },
+      { key: "default_max_concurrent_pods", type: "integer", required: false, default: 2 },
     ],
     [{ key: "idx_settings_key", type: IndexType.Unique, attributes: ["key"] }]
   );
@@ -671,6 +673,20 @@ async function main() {
       min_vram_gb: 16,
       enabled: true,
       sort_order: 7,
+    },
+    {
+      id: "tpl_ostris_aitoolkit",
+      slug: "ostris-aitoolkit",
+      name: "Ostris AI Toolkit (LoRA Trainer)",
+      category: "ai_app",
+      description:
+        "Web UI for training Flux, SDXL, and diffusion LoRA models on port 8675 with an auto-generated access password.",
+      lium_template_id: "custom:ostris/aitoolkit:latest",
+      docker_image: "ostris/aitoolkit:latest",
+      default_ports: "22,8675",
+      min_vram_gb: 24,
+      enabled: true,
+      sort_order: 8,
     },
   ];
 

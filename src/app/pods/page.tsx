@@ -300,7 +300,7 @@ export default function PodsPage() {
               />
               Sync
             </Button>
-            <Link href="/marketplace">
+            <Link href="/browse">
               <Button size="sm">
                 <Plus className="h-3.5 w-3.5" />
                 Deploy GPU
@@ -416,7 +416,7 @@ export default function PodsPage() {
                   </p>
                 </div>
                 {pods.length === 0 && (
-                  <Link href="/marketplace">
+                  <Link href="/browse">
                     <Button size="sm">Browse GPUs</Button>
                   </Link>
                 )}

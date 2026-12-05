@@ -15,6 +15,7 @@ import { getSafeErrorMessage } from "@/lib/api-error";
 import { BRAND, CREDIT_PACKS, microUsdToUsd, usdToMicroUsd } from "@/lib/brand";
 import { createCreemCheckout } from "@/lib/creem";
 import { decodeGpuId } from "@/lib/gpu-id";
+import { resolveMaxConcurrentPods } from "@/lib/pod-quota";
 import {
   createLiumVolume,
   fetchPublicNodes,
@@ -213,8 +214,11 @@ export function registerExtendedMcpTools(
         const balanceMicro = ctx.profile.balance_micro_usd;
         const balanceUsd = Number(microUsdToUsd(balanceMicro).toFixed(2));
         const minBufferUsd = Number(microUsdToUsd(minBufferMicro).toFixed(2));
+        const maxConcurrentPods = resolveMaxConcurrentPods(
+          ctx.profile.max_concurrent_pods
+        );
         const canAfford = balanceMicro >= minBufferMicro;
-        const quotaAvailable = activeRes.total < ctx.profile.max_concurrent_pods;
+        const quotaAvailable = activeRes.total < maxConcurrentPods;
         const estimatedRunwayHours =
           retailHrUsd > 0 ? Number((balanceUsd / retailHrUsd).toFixed(2)) : null;
 
@@ -229,7 +233,7 @@ export function registerExtendedMcpTools(
           canAfford,
           estimatedRunwayHours,
           activePodCount: activeRes.total,
-          maxConcurrentPods: ctx.profile.max_concurrent_pods,
+          maxConcurrentPods,
           quotaAvailable,
           readyToDeploy: canAfford && quotaAvailable,
           ...(canAfford
@@ -324,6 +328,7 @@ export function registerExtendedMcpTools(
           packId: args.pack_id,
           userId: ctx.userId,
           email: ctx.email,
+          mode: "hosted",
         });
         return jsonText({
           packId: args.pack_id,

@@ -10,7 +10,7 @@ import { source } from "@/lib/source";
 export default function DocsRootLayout({ children }: { children: ReactNode }) {
   const docsHomeUrl = getDocsHost() ? "/" : "/docs";
   const consoleHref = getMainAppHref("/console").href;
-  const marketplaceHref = getMainAppHref("/marketplace").href;
+  const browseHref = getMainAppHref("/browse").href;
   const apiKeysHref = getMainAppHref("/api-keys").href;
 
   return (
@@ -50,7 +50,7 @@ export default function DocsRootLayout({ children }: { children: ReactNode }) {
           },
           {
             text: "Live GPUs",
-            url: marketplaceHref,
+            url: browseHref,
           },
           {
             text: "API Keys",

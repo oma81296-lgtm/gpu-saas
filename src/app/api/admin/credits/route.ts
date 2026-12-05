@@ -30,14 +30,14 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const admin = await requireAdmin(req);
+    await requireAdmin(req);
     const body = adjustCreditSchema.parse(await req.json());
 
     const result = await applyLedgerTransaction({
       userId: body.userId,
       type: "admin_adjustment",
       amountMicroUsd: usdToMicroUsd(body.amountUsd),
-      note: `[Admin ${admin.email}] ${body.note}`,
+      note: body.note,
     });
 
     return NextResponse.json({

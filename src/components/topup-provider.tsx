@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import Link from "next/link";
 import {
   captureAffiliateRef,
   openCheckout,
@@ -43,11 +44,20 @@ export interface OverlayCheckoutOptions {
   onSuccess?: (newBalanceMicroUsd: number) => void;
 }
 
+export interface VerifyCheckoutOptions {
+  redirectQuery?: string;
+  onSuccess?: (newBalanceMicroUsd: number) => void;
+}
+
 interface TopUpContextValue {
   openTopUpModal: (options?: TopUpModalOptions) => void;
   startOverlayCheckout: (
     packId: string,
     options?: OverlayCheckoutOptions
+  ) => Promise<void>;
+  verifyCheckout: (
+    checkoutId: string,
+    options?: VerifyCheckoutOptions
   ) => Promise<void>;
   checkingOutPackId: string | null;
   verifyingCheckoutId: string | null;
@@ -55,11 +65,81 @@ interface TopUpContextValue {
 
 const TopUpContext = createContext<TopUpContextValue | null>(null);
 
+const PENDING_CHECKOUT_STORAGE_KEY = "voltgpu:pending-checkout";
+const PENDING_CHECKOUT_TTL_MS = 15 * 60 * 1000;
+const OVERLAY_READY_TIMEOUT_MS = 7000;
+
+interface PendingCheckoutRecord {
+  checkoutId: string;
+  redirectQuery?: string;
+  savedAt: number;
+}
+
+function savePendingCheckout(record: PendingCheckoutRecord): void {
+  try {
+    sessionStorage.setItem(PENDING_CHECKOUT_STORAGE_KEY, JSON.stringify(record));
+  } catch {
+    // ignore storage quota / private mode errors
+  }
+}
+
+function loadPendingCheckout(): PendingCheckoutRecord | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_CHECKOUT_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingCheckoutRecord>;
+    if (
+      typeof parsed.checkoutId !== "string" ||
+      !parsed.checkoutId.trim() ||
+      typeof parsed.savedAt !== "number"
+    ) {
+      sessionStorage.removeItem(PENDING_CHECKOUT_STORAGE_KEY);
+      return null;
+    }
+    if (Date.now() - parsed.savedAt > PENDING_CHECKOUT_TTL_MS) {
+      sessionStorage.removeItem(PENDING_CHECKOUT_STORAGE_KEY);
+      return null;
+    }
+    return {
+      checkoutId: parsed.checkoutId,
+      redirectQuery:
+        typeof parsed.redirectQuery === "string"
+          ? parsed.redirectQuery
+          : undefined,
+      savedAt: parsed.savedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingCheckout(): void {
+  try {
+    sessionStorage.removeItem(PENDING_CHECKOUT_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function normalizeCustomHost(raw: string | undefined): string {
+  const trimmed = (raw || "").trim().toLowerCase();
+  if (!trimmed) return "";
+  try {
+    return new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`).hostname.toLowerCase();
+  } catch {
+    return trimmed.replace(/^https?:\/\//, "").split("/")[0];
+  }
+}
+
 function isSafeCreemUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "https:") return false;
     const host = parsed.hostname.toLowerCase();
+    const customHost = normalizeCustomHost(
+      process.env.NEXT_PUBLIC_CREEM_CHECKOUT_DOMAIN
+    );
+    if (customHost && host === customHost) return true;
     return host === "creem.io" || host.endsWith(".creem.io");
   } catch {
     return false;
@@ -78,6 +158,15 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
   );
 
   const activeHandleRef = useRef<CreemCheckoutHandle | null>(null);
+  const overlayTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const verifyingIdRef = useRef<string | null>(null);
+
+  const clearOverlayTimeout = useCallback(() => {
+    if (overlayTimeoutRef.current !== null) {
+      clearTimeout(overlayTimeoutRef.current);
+      overlayTimeoutRef.current = null;
+    }
+  }, []);
 
   // Capture Creem affiliate ref token early for cross-page embed attribution
   useEffect(() => {
@@ -88,20 +177,29 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Clean up any open Creem overlay on unmount
+  // Clean up any open Creem overlay or pending timer on unmount
   useEffect(() => {
     return () => {
+      clearOverlayTimeout();
       activeHandleRef.current?.close();
       activeHandleRef.current = null;
     };
-  }, []);
+  }, [clearOverlayTimeout]);
 
-  const verifyCheckoutOnServer = useCallback(
-    async (
-      checkoutId: string,
-      onSuccess?: (newBalanceMicroUsd: number) => void
-    ) => {
-      setVerifyingCheckoutId(checkoutId);
+  const verifyCheckout = useCallback(
+    async (checkoutId: string, options?: VerifyCheckoutOptions) => {
+      const cleanId = checkoutId.trim();
+      if (!cleanId) return;
+      if (verifyingIdRef.current === cleanId) return;
+
+      verifyingIdRef.current = cleanId;
+      setVerifyingCheckoutId(cleanId);
+      savePendingCheckout({
+        checkoutId: cleanId,
+        redirectQuery: options?.redirectQuery,
+        savedAt: Date.now(),
+      });
+
       const toastId = toast.loading("Verifying payment with Creem...");
 
       try {
@@ -109,7 +207,12 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
           const res = await authFetch("/api/billing/verify", {
             method: "POST",
-            body: JSON.stringify({ checkoutId }),
+            body: JSON.stringify({
+              checkoutId: cleanId,
+              ...(options?.redirectQuery
+                ? { redirectQuery: options.redirectQuery }
+                : {}),
+            }),
           });
 
           const data = (await res.json()) as {
@@ -122,6 +225,7 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
           };
 
           if (res.ok && data.credited) {
+            clearPendingCheckout();
             await refreshProfile();
             window.dispatchEvent(new CustomEvent("voltgpu:billing-updated"));
             const addedStr =
@@ -132,12 +236,13 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
               id: toastId,
             });
             if (typeof data.balanceMicroUsd === "number") {
-              onSuccess?.(data.balanceMicroUsd);
+              options?.onSuccess?.(data.balanceMicroUsd);
             }
             return;
           }
 
           if (res.status >= 400 && res.status !== 409) {
+            clearPendingCheckout();
             throw new Error(data.error || "Payment verification failed");
           }
 
@@ -147,6 +252,7 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
         }
 
         // Still settling asynchronously via webhook
+        clearPendingCheckout();
         await refreshProfile();
         window.dispatchEvent(new CustomEvent("voltgpu:billing-updated"));
         toast.info(
@@ -154,15 +260,62 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
           { id: toastId }
         );
       } catch (err) {
+        clearPendingCheckout();
         toast.error(
           err instanceof Error ? err.message : "Could not verify payment yet",
           { id: toastId }
         );
       } finally {
-        setVerifyingCheckoutId(null);
+        if (verifyingIdRef.current === cleanId) {
+          verifyingIdRef.current = null;
+        }
+        setVerifyingCheckoutId((curr) => (curr === cleanId ? null : curr));
       }
     },
     [authFetch, refreshProfile]
+  );
+
+  // Resume any pending checkout verification if the page was refreshed mid-verification
+  useEffect(() => {
+    if (!user) return;
+    const pending = loadPendingCheckout();
+    if (!pending) return;
+    void verifyCheckout(pending.checkoutId, {
+      redirectQuery: pending.redirectQuery,
+    });
+  }, [user, verifyCheckout]);
+
+  const openHostedCheckout = useCallback(
+    async (packId: string) => {
+      const toastId = toast.loading("Opening hosted checkout page...");
+      try {
+        const res = await authFetch("/api/billing/checkout", {
+          method: "POST",
+          body: JSON.stringify({ packId, mode: "hosted" }),
+        });
+        const data = (await res.json()) as {
+          checkoutUrl?: string;
+          error?: string;
+        };
+        if (!res.ok || !data.checkoutUrl) {
+          throw new Error(data.error || "Failed to create hosted checkout");
+        }
+        if (!isSafeCreemUrl(data.checkoutUrl)) {
+          throw new Error("Blocked untrusted checkout URL.");
+        }
+        clearOverlayTimeout();
+        activeHandleRef.current?.close();
+        activeHandleRef.current = null;
+        toast.dismiss(toastId);
+        window.location.assign(data.checkoutUrl);
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Could not open hosted checkout",
+          { id: toastId }
+        );
+      }
+    },
+    [authFetch, clearOverlayTimeout]
   );
 
   const startOverlayCheckout = useCallback(
@@ -196,43 +349,77 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
 
         // Close our pack-picker modal so Creem's overlay sits cleanly on top
         setModalOpen(false);
+        clearOverlayTimeout();
         activeHandleRef.current?.close();
 
         const serverCheckoutId = data.checkoutId || "";
         let completed = false;
+        let ready = false;
 
-        const handle = openCheckout({
-          checkoutUrl: data.checkoutUrl,
-          theme,
-          onReady: () => {
-            setCheckingOutPackId(null);
-          },
-          onComplete: (detail: CreemCheckoutCompleted) => {
-            completed = true;
-            setCheckingOutPackId(null);
-            activeHandleRef.current?.close();
-            activeHandleRef.current = null;
+        let handle: CreemCheckoutHandle;
+        try {
+          handle = openCheckout({
+            checkoutUrl: data.checkoutUrl,
+            theme,
+            onReady: () => {
+              ready = true;
+              clearOverlayTimeout();
+              setCheckingOutPackId(null);
+            },
+            onComplete: (detail: CreemCheckoutCompleted) => {
+              completed = true;
+              clearOverlayTimeout();
+              setCheckingOutPackId(null);
+              activeHandleRef.current?.close();
+              activeHandleRef.current = null;
 
-            const verifiedId = detail.checkoutId || serverCheckoutId;
-            if (verifiedId) {
-              void verifyCheckoutOnServer(verifiedId, options?.onSuccess);
-            } else {
-              void refreshProfile();
-              window.dispatchEvent(new CustomEvent("voltgpu:billing-updated"));
-              toast.success("Payment received! Updating wallet balance...");
-            }
-          },
-          onClose: () => {
-            setCheckingOutPackId(null);
-            activeHandleRef.current = null;
-            if (!completed) {
-              // User closed the overlay before completing payment — no error needed
-            }
-          },
-        });
+              const verifiedId = detail.checkoutId || serverCheckoutId;
+              if (verifiedId) {
+                void verifyCheckout(verifiedId, {
+                  onSuccess: options?.onSuccess,
+                });
+              } else {
+                void refreshProfile();
+                window.dispatchEvent(new CustomEvent("voltgpu:billing-updated"));
+                toast.success("Payment received! Updating wallet balance...");
+              }
+            },
+            onClose: () => {
+              clearOverlayTimeout();
+              setCheckingOutPackId(null);
+              activeHandleRef.current = null;
+              if (!completed) {
+                // User closed the overlay before completing payment — no error needed
+              }
+            },
+          });
+        } catch {
+          // If the embed SDK fails to mount (e.g., strict CSP/ad-blocker), fall back to hosted checkout
+          setCheckingOutPackId(null);
+          await openHostedCheckout(packId);
+          return;
+        }
 
         activeHandleRef.current = handle;
+
+        // If onReady doesn't fire within OVERLAY_READY_TIMEOUT_MS, offer one-click hosted fallback
+        overlayTimeoutRef.current = setTimeout(() => {
+          if (ready || completed) return;
+          setCheckingOutPackId(null);
+          toast.warning("Checkout overlay is taking longer than expected", {
+            description:
+              "Your browser or ad-blocker may be blocking the embedded checkout.",
+            duration: 12000,
+            action: {
+              label: "Open Checkout Page",
+              onClick: () => {
+                void openHostedCheckout(packId);
+              },
+            },
+          });
+        }, OVERLAY_READY_TIMEOUT_MS);
       } catch (err) {
+        clearOverlayTimeout();
         toast.error(err instanceof Error ? err.message : "Checkout failed");
         setCheckingOutPackId(null);
       }
@@ -242,7 +429,9 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
       checkingOutPackId,
       authFetch,
       theme,
-      verifyCheckoutOnServer,
+      clearOverlayTimeout,
+      verifyCheckout,
+      openHostedCheckout,
       refreshProfile,
     ]
   );
@@ -266,10 +455,17 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
     () => ({
       openTopUpModal,
       startOverlayCheckout,
+      verifyCheckout,
       checkingOutPackId,
       verifyingCheckoutId,
     }),
-    [openTopUpModal, startOverlayCheckout, checkingOutPackId, verifyingCheckoutId]
+    [
+      openTopUpModal,
+      startOverlayCheckout,
+      verifyCheckout,
+      checkingOutPackId,
+      verifyingCheckoutId,
+    ]
   );
 
   return (
@@ -412,10 +608,17 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
             {/* Security & MoR Footer */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-3 text-[11px] text-zinc-500">
               <div className="flex items-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5 text-emerald-500/80" />
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-500/80 shrink-0" />
                 <span>
                   Secured by Creem Merchant of Record • Applicable tax calculated
-                  at checkout
+                  at checkout •{" "}
+                  <Link href="/terms" className="text-zinc-400 hover:text-zinc-200 underline">
+                    Terms
+                  </Link>{" "}
+                  &amp;{" "}
+                  <Link href="/refunds" className="text-zinc-400 hover:text-zinc-200 underline">
+                    Refund Policy
+                  </Link>
                 </span>
               </div>
               <div className="flex items-center gap-1 text-zinc-400">

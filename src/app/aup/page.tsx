@@ -51,11 +51,19 @@ export default function AupPage() {
         </li>
       </ul>
 
-      <h2>3. Enforcement</h2>
+      <h2>3. Enforcement &amp; Abuse Reporting</h2>
       <p>
         {BRAND.name} applies automated pre-launch workload screening and
         jurisdiction checks. Violations result in immediate termination of
-        running pods and permanent account suspension.
+        running pods and permanent account suspension. To report abuse or
+        compliance concerns, contact{" "}
+        <a
+          href={`mailto:${BRAND.supportEmail}`}
+          className="text-emerald-400 hover:underline"
+        >
+          {BRAND.supportEmail}
+        </a>
+        .
       </p>
     </LegalShell>
   );

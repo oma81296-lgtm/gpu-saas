@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { CreditCard, Loader2, ShieldCheck, Wallet } from "lucide-react";
+import { CreditCard, Download, Loader2, ShieldCheck, Wallet } from "lucide-react";
 import type { CreditLedgerDoc } from "@/lib/appwrite/config";
 import { CREDIT_PACKS, formatMicroUsd } from "@/lib/brand";
 import { AppShell } from "@/components/app-shell";
@@ -12,62 +12,182 @@ import { useTopUp } from "@/components/topup-provider";
 import { Badge, Button, Card } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/skeleton";
 
+type LedgerFilterType = "all" | CreditLedgerDoc["type"];
+
+const LEDGER_FILTER_OPTIONS: Array<{ value: LedgerFilterType; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "topup", label: "Top-ups" },
+  { value: "pod_usage", label: "Usage" },
+  { value: "refund", label: "Refunds" },
+  { value: "admin_adjustment", label: "Adjustments" },
+];
+
+const LEDGER_PAGE_SIZE = 25;
+
+interface BillingResponse {
+  balanceMicroUsd?: number;
+  ledger?: CreditLedgerDoc[];
+  pagination?: {
+    limit: number;
+    hasMore: boolean;
+    nextCursor: string | null;
+    total: number;
+  };
+  error?: string;
+}
+
 export default function BillingPage() {
   const { user, loading: authLoading, authFetch, refreshProfile } = useAuth();
-  const { startOverlayCheckout, checkingOutPackId, verifyingCheckoutId } =
-    useTopUp();
-  const [balanceMicro, setBalanceMicro] = useState(0);
+  const {
+    startOverlayCheckout,
+    verifyCheckout,
+    checkingOutPackId,
+    verifyingCheckoutId,
+  } = useTopUp();
+  const [balanceMicro, setBalanceMicro] = useState<number | null>(null);
   const [ledger, setLedger] = useState<CreditLedgerDoc[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [filterType, setFilterType] = useState<LedgerFilterType>("all");
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [totalLedger, setTotalLedger] = useState(0);
+  const [ledgerLoading, setLedgerLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   const loadBilling = useCallback(
-    async (): Promise<number | null> => {
+    async (opts?: {
+      type?: LedgerFilterType;
+      cursor?: string | null;
+      append?: boolean;
+    }): Promise<number | null> => {
       if (!user) return null;
+      const activeType = opts?.type ?? filterType;
+      const append = Boolean(opts?.append);
+      const cursor = opts?.cursor ?? null;
+
+      if (append) {
+        setLoadingMore(true);
+      } else {
+        setLedgerLoading(true);
+      }
+
       try {
-        const res = await authFetch("/api/billing");
-        const data = (await res.json()) as {
-          balanceMicroUsd?: number;
-          ledger?: CreditLedgerDoc[];
-        };
+        const params = new URLSearchParams({
+          limit: String(LEDGER_PAGE_SIZE),
+          type: activeType,
+        });
+        if (cursor) params.set("cursor", cursor);
+
+        const res = await authFetch(`/api/billing?${params.toString()}`);
+        const data = (await res.json()) as BillingResponse;
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to load billing history");
+        }
+
         const nextBalance = data.balanceMicroUsd ?? user.balanceMicroUsd;
+        const rows = data.ledger || [];
         setBalanceMicro(nextBalance);
-        setLedger(data.ledger || []);
+        setLedger((prev) => (append ? [...prev, ...rows] : rows));
+        setHasMore(Boolean(data.pagination?.hasMore));
+        setNextCursor(data.pagination?.nextCursor ?? null);
+        setTotalLedger(data.pagination?.total ?? rows.length);
         return nextBalance;
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "Failed to load billing history"
+        );
+        return null;
       } finally {
-        setLoading(false);
+        if (append) {
+          setLoadingMore(false);
+        } else {
+          setLedgerLoading(false);
+        }
       }
     },
-    [user, authFetch]
+    [user, authFetch, filterType]
   );
 
+  const handleFilterChange = useCallback(
+    (nextType: LedgerFilterType) => {
+      if (nextType === filterType) return;
+      setLedgerLoading(true);
+      setFilterType(nextType);
+      setNextCursor(null);
+      setHasMore(false);
+    },
+    [filterType]
+  );
+
+  const handleExportCsv = useCallback(async () => {
+    if (!user || exportingCsv) return;
+    setExportingCsv(true);
+    try {
+      const params = new URLSearchParams({
+        format: "csv",
+        type: filterType,
+      });
+      const res = await authFetch(`/api/billing?${params.toString()}`);
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Failed to export CSV");
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      const dateStr = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `voltgpu-ledger-${filterType}-${dateStr}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Credit ledger exported as CSV");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "CSV export failed");
+    } finally {
+      setExportingCsv(false);
+    }
+  }, [user, exportingCsv, filterType, authFetch]);
+
   useEffect(() => {
-    if (authLoading) return;
-    if (!user) return;
+    if (authLoading || !user) return;
     let active = true;
-    void authFetch("/api/billing")
-      .then((res) => res.json())
-      .then((data: { balanceMicroUsd?: number; ledger?: CreditLedgerDoc[] }) => {
+    const params = new URLSearchParams({
+      limit: String(LEDGER_PAGE_SIZE),
+      type: filterType,
+    });
+    void authFetch(`/api/billing?${params.toString()}`)
+      .then((res) => res.json() as Promise<BillingResponse>)
+      .then((data) => {
         if (!active) return;
+        const rows = data.ledger || [];
         setBalanceMicro(data.balanceMicroUsd ?? user.balanceMicroUsd);
-        setLedger(data.ledger || []);
+        setLedger(rows);
+        setHasMore(Boolean(data.pagination?.hasMore));
+        setNextCursor(data.pagination?.nextCursor ?? null);
+        setTotalLedger(data.pagination?.total ?? rows.length);
+      })
+      .catch(() => {
+        if (active) toast.error("Failed to load billing history");
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) setLedgerLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [authLoading, user, authFetch]);
+  }, [authLoading, user, filterType, authFetch]);
 
   // Refresh balance & ledger immediately when an in-app overlay top-up completes
   useEffect(() => {
     const onBillingUpdated = () => {
-      void loadBilling();
+      void loadBilling({ type: filterType, cursor: null, append: false });
     };
     window.addEventListener("voltgpu:billing-updated", onBillingUpdated);
     return () =>
       window.removeEventListener("voltgpu:billing-updated", onBillingUpdated);
-  }, [loadBilling]);
+  }, [loadBilling, filterType]);
 
   // Handle legacy/hosted checkout redirect (?status=success&checkout_id=...&signature=...)
   useEffect(() => {
@@ -82,45 +202,12 @@ export default function BillingPage() {
     window.history.replaceState({}, "", "/billing");
 
     if (checkoutId) {
-      const toastId = toast.loading("Verifying payment with Creem...");
-      void (async () => {
-        try {
-          const res = await authFetch("/api/billing/verify", {
-            method: "POST",
-            body: JSON.stringify({
-              checkoutId,
-              redirectQuery: rawSearch,
-            }),
-          });
-          const data = (await res.json()) as {
-            credited?: boolean;
-            addedMicroUsd?: number;
-            error?: string;
-          };
-          await loadBilling();
-          await refreshProfile();
-          if (res.ok && data.credited) {
-            toast.success(
-              `${
-                typeof data.addedMicroUsd === "number"
-                  ? formatMicroUsd(data.addedMicroUsd)
-                  : "Credits"
-              } added to your wallet!`,
-              { id: toastId }
-            );
-          } else if (!res.ok) {
-            toast.error(data.error || "Payment verification failed", {
-              id: toastId,
-            });
-          } else {
-            toast.info("Payment received! Updating your wallet balance...", {
-              id: toastId,
-            });
-          }
-        } catch {
-          toast.error("Could not verify payment right now", { id: toastId });
-        }
-      })();
+      void verifyCheckout(checkoutId, {
+        redirectQuery: rawSearch,
+        onSuccess: () => {
+          void loadBilling();
+        },
+      });
       return;
     }
 
@@ -137,7 +224,7 @@ export default function BillingPage() {
     }, 2500);
 
     return () => clearInterval(interval);
-  }, [authLoading, user, authFetch, loadBilling, refreshProfile]);
+  }, [authLoading, user, verifyCheckout, loadBilling, refreshProfile]);
 
   return (
     <AppShell>
@@ -182,11 +269,11 @@ export default function BillingPage() {
                   <div className="text-xs uppercase tracking-wider text-zinc-400">
                     Available Balance
                   </div>
-                  {authLoading || loading ? (
+                  {authLoading ? (
                     <Skeleton className="h-9 w-32 mt-1 bg-zinc-800/80" />
                   ) : (
                     <div className="text-3xl font-mono font-bold text-white tabular-nums">
-                      {formatMicroUsd(balanceMicro)}
+                      {formatMicroUsd(balanceMicro ?? user?.balanceMicroUsd ?? 0)}
                     </div>
                   )}
                 </div>
@@ -204,9 +291,16 @@ export default function BillingPage() {
                   <CreditCard className="h-4 w-4 text-emerald-400" />
                   Top Up Prepaid Credits
                 </h2>
-                <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+                <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                  Secure in-app overlay • Tax calculated by Creem at checkout
+                  Secure in-app overlay • Tax calculated by Creem at checkout •{" "}
+                  <Link href="/terms" className="text-zinc-300 hover:underline">
+                    Terms
+                  </Link>
+                  {" · "}
+                  <Link href="/refunds" className="text-zinc-300 hover:underline">
+                    Refund Policy
+                  </Link>
                 </span>
               </div>
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -267,9 +361,68 @@ export default function BillingPage() {
 
             {/* Ledger History */}
             <section className="space-y-3">
-              <h2 className="text-base font-semibold text-white">
-                Credit Ledger
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <h2 className="text-base font-semibold text-white">
+                    Credit Ledger
+                  </h2>
+                  {!ledgerLoading && (
+                    <span className="text-xs text-zinc-500 font-mono tabular-nums">
+                      {totalLedger > 0
+                        ? `Showing ${ledger.length} of ${totalLedger}`
+                        : "0 entries"}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    role="tablist"
+                    aria-label="Filter credit ledger by type"
+                    className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900/70 p-1"
+                  >
+                    {LEDGER_FILTER_OPTIONS.map((opt) => {
+                      const active = filterType === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => handleFilterChange(opt.value)}
+                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                              : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={exportingCsv || ledgerLoading}
+                    onClick={() => void handleExportCsv()}
+                  >
+                    {exportingCsv ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Exporting...
+                      </>
+                    ) : (
+                      <>
+                        <Download className="h-3.5 w-3.5" />
+                        Export CSV
+                      </>
+                    )}
+                  </Button>
+                </div>
+              </div>
               <Card className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-zinc-800 text-zinc-400">
@@ -284,7 +437,7 @@ export default function BillingPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-800/70">
-                    {loading ? (
+                    {ledgerLoading ? (
                       Array.from({ length: 4 }).map((_, i) => (
                         <tr key={i}>
                           <td className="px-4 py-3">
@@ -310,7 +463,9 @@ export default function BillingPage() {
                           colSpan={5}
                           className="px-4 py-8 text-center text-zinc-500"
                         >
-                          No credit transactions yet.
+                          {filterType === "all"
+                            ? "No credit transactions yet."
+                            : "No matching transactions for this filter."}
                         </td>
                       </tr>
                     ) : (
@@ -355,6 +510,32 @@ export default function BillingPage() {
                     )}
                   </tbody>
                 </table>
+                {hasMore && nextCursor && (
+                  <div className="flex items-center justify-center border-t border-zinc-800/80 px-4 py-3">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={loadingMore}
+                      onClick={() =>
+                        void loadBilling({
+                          type: filterType,
+                          cursor: nextCursor,
+                          append: true,
+                        })
+                      }
+                    >
+                      {loadingMore ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Loading more...
+                        </>
+                      ) : (
+                        `Load More (${Math.max(0, totalLedger - ledger.length)} remaining)`
+                      )}
+                    </Button>
+                  </div>
+                )}
               </Card>
             </section>
           </>

@@ -21,6 +21,7 @@ const createTicketSchema = z.object({
     "billing",
     "ssh_access",
     "account",
+    "quota_increase",
     "feature_request",
     "other",
   ]),

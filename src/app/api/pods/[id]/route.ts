@@ -146,6 +146,14 @@ export async function GET(
               ? `${tpl.docker_image}:${tpl.docker_image_tag}`
               : tpl.docker_image
             : null;
+        const tplEnv =
+          tpl?.environment && typeof tpl.environment === "object"
+            ? (tpl.environment as Record<string, unknown>)
+            : null;
+        const liveEnvAuth =
+          typeof tplEnv?.AI_TOOLKIT_AUTH === "string" && tplEnv.AI_TOOLKIT_AUTH.trim()
+            ? tplEnv.AI_TOOLKIT_AUTH.trim()
+            : null;
 
         liveMeta = {
           ipAddress:
@@ -198,6 +206,7 @@ export async function GET(
             typeof vol?.name === "string" ? vol.name : null,
           attachedVolumePath: vol ? "/mnt" : null,
           dockerImage: dockerImg,
+          appAuthToken: pod.app_auth_token || liveEnvAuth || null,
           gpuDriver:
             typeof gpuSpecs?.driver === "string" ? gpuSpecs.driver : null,
           phase: typeof live.phase === "string" ? live.phase : null,
@@ -209,11 +218,17 @@ export async function GET(
       } catch (err) {
         if (err instanceof LiumApiError && err.status === 404) {
           // Pod no longer exists upstream
-          liveMeta = { ipAddress: extractIpFromSsh(pod.ssh_command) };
+          liveMeta = {
+            ipAddress: extractIpFromSsh(pod.ssh_command),
+            appAuthToken: pod.app_auth_token || null,
+          };
         }
       }
     } else {
-      liveMeta = { ipAddress: extractIpFromSsh(pod.ssh_command) };
+      liveMeta = {
+        ipAddress: extractIpFromSsh(pod.ssh_command),
+        appAuthToken: pod.app_auth_token || null,
+      };
     }
 
     return NextResponse.json({

@@ -86,6 +86,8 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
   const retailHr = node.retailPricePerGpuHr * gpuCount;
   const minBufferMicro = Math.ceil(usdToMicroUsd(retailHr) * 0.5);
   const hasEnoughCredits = user ? user.balanceMicroUsd >= minBufferMicro : false;
+  const maxConcurrentPods = user ? (user.maxConcurrentPods ?? 2) : 2;
+  const isAtPodQuota = user ? user.activePodCount >= maxConcurrentPods : false;
 
   const selectedTemplate = templates.find((t) => t.$id === selectedTemplateId);
 
@@ -165,15 +167,32 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as {
+        error?: string;
+        pod?: { $id?: string };
+        appAuthToken?: string;
+      };
       if (!res.ok) {
         throw new Error(data.error || "Failed to launch pod");
+      }
+
+      if (data.appAuthToken && data.pod?.$id) {
+        try {
+          window.sessionStorage.setItem(
+            `voltgpu:app-auth:${data.pod.$id}`,
+            data.appAuthToken
+          );
+        } catch {
+          // ignore storage quota errors
+        }
       }
 
       toast.success(`Pod "${podName}" is provisioning!`);
       await refreshProfile();
       onClose();
-      router.push("/pods");
+      router.push(
+        data.appAuthToken && data.pod?.$id ? `/pods/${data.pod.$id}` : "/pods"
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Launch failed");
     } finally {
@@ -513,18 +532,53 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
               </span>
             </div>
             {user && (
-              <div className="flex justify-between pt-2 border-t border-zinc-800">
-                <span className="text-zinc-400">Your Wallet Balance</span>
-                <span
-                  className={`font-mono font-semibold ${
-                    hasEnoughCredits ? "text-emerald-400" : "text-red-400"
-                  }`}
-                >
-                  {formatMicroUsd(user.balanceMicroUsd)}
-                </span>
-              </div>
+              <>
+                <div className="flex justify-between pt-2 border-t border-zinc-800">
+                  <span className="text-zinc-400">Your Wallet Balance</span>
+                  <span
+                    className={`font-mono font-semibold ${
+                      hasEnoughCredits ? "text-emerald-400" : "text-red-400"
+                    }`}
+                  >
+                    {formatMicroUsd(user.balanceMicroUsd)}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-400">Active Pod Quota</span>
+                  <span
+                    className={`font-mono font-semibold ${
+                      isAtPodQuota ? "text-amber-400" : "text-zinc-200"
+                    }`}
+                  >
+                    {user.activePodCount} / {maxConcurrentPods}
+                  </span>
+                </div>
+              </>
             )}
           </div>
+
+          {user && isAtPodQuota && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+              Concurrent pod limit reached ({user.activePodCount} /{" "}
+              {maxConcurrentPods}).{" "}
+              <Link
+                href="/pods"
+                onClick={onClose}
+                className="underline font-medium text-amber-100 hover:text-white"
+              >
+                Terminate an active pod
+              </Link>{" "}
+              or{" "}
+              <Link
+                href="/tickets?new=1&category=quota_increase"
+                onClick={onClose}
+                className="underline font-medium text-amber-100 hover:text-white"
+              >
+                contact support
+              </Link>{" "}
+              to raise your quota.
+            </div>
+          )}
 
           {/* Submit */}
           <div className="flex gap-3 pt-2">
@@ -536,7 +590,19 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
             >
               Cancel
             </Button>
-            {user && !hasEnoughCredits ? (
+            {user && isAtPodQuota ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="flex-1"
+                onClick={() => {
+                  onClose();
+                  router.push("/pods");
+                }}
+              >
+                Manage Active Pods
+              </Button>
+            ) : user && !hasEnoughCredits ? (
               <Button
                 type="button"
                 className="flex-1"

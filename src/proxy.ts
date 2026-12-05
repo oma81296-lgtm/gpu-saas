@@ -38,6 +38,7 @@ const DOCS_PASSTHROUGH_PREFIXES = [
  */
 const MAIN_APP_PREFIXES = [
   "/console",
+  "/browse",
   "/marketplace",
   "/pods",
   "/volumes",
@@ -46,7 +47,7 @@ const MAIN_APP_PREFIXES = [
   "/ssh-keys",
   "/usage",
   "/billing",
-  "/support",
+  "/tickets",
   "/account",
   "/login",
   "/register",
@@ -137,7 +138,7 @@ export function proxy(request: NextRequest) {
       return NextResponse.redirect(buildTargetUrl(request, docsHost, subPath));
     }
 
-    // Non-admin app routes (e.g. /console, /marketplace, /pods) redirect to main domain
+    // Non-admin app routes (e.g. /console, /browse, /pods) redirect to main domain
     if (mainHost && stripPort(mainHost) !== bareAdminHost && !pathname.startsWith("/api/")) {
       return NextResponse.redirect(buildTargetUrl(request, mainHost, pathname));
     }
@@ -163,7 +164,7 @@ export function proxy(request: NextRequest) {
       }
     }
 
-    // Redirect main-app routes (e.g. /console, /marketplace, /api-keys) to main domain
+    // Redirect main-app routes (e.g. /console, /browse, /api-keys) to main domain
     if (
       mainHost &&
       stripPort(mainHost) !== bareDocsHost &&
@@ -206,6 +207,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|icon.svg|logo.svg|robots.txt|sitemap.xml).*)",
+    "/((?!_next/static|_next/image|images/|favicon.ico|icon.svg|logo.svg|robots.txt|sitemap.xml).*)",
   ],
 };

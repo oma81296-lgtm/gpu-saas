@@ -106,7 +106,7 @@ export default function ConsolePage() {
                 Top Up Credits
               </Button>
             </Link>
-            <Link href="/marketplace">
+            <Link href="/browse">
               <Button size="sm">
                 <Rocket className="h-3.5 w-3.5" />
                 Deploy GPU
@@ -267,7 +267,7 @@ export default function ConsolePage() {
                       SSH Keys
                     </Button>
                   </Link>
-                  <Link href="/marketplace">
+                  <Link href="/browse">
                     <Button size="sm">
                       <Cpu className="h-3.5 w-3.5" />
                       Browse GPUs
@@ -337,10 +337,10 @@ export default function ConsolePage() {
               Quick-Deploy Secure GPUs
             </h2>
             <Link
-              href="/marketplace"
+              href="/browse"
               className="text-xs text-emerald-400 hover:underline flex items-center gap-1"
             >
-              Open Marketplace <ArrowRight className="h-3 w-3" />
+              Browse GPUs <ArrowRight className="h-3 w-3" />
             </Link>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">

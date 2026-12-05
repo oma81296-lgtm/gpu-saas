@@ -3,6 +3,7 @@ import { Query } from "node-appwrite";
 import { APPWRITE_CONFIG, PodDoc } from "@/lib/appwrite/config";
 import { createAdminAppwrite, requireAuth } from "@/lib/appwrite/server";
 import { handleApiError } from "@/lib/api-error";
+import { resolveMaxConcurrentPods } from "@/lib/pod-quota";
 
 export async function GET(req: NextRequest) {
   try {
@@ -80,8 +81,10 @@ export async function GET(req: NextRequest) {
         name: ctx.name,
         role: ctx.profile.role,
         balanceMicroUsd: ctx.profile.balance_micro_usd,
-        maxConcurrentPods: ctx.profile.max_concurrent_pods,
-        activePodCount: activePods.length,
+        maxConcurrentPods: resolveMaxConcurrentPods(
+          ctx.profile.max_concurrent_pods
+        ),
+        activePodCount: activePodsRes.total,
         burnRateHrMicroUsd,
         unreadSupportCount: unreadSupportRes.total || 0,
         adminUnreadSupportCount: adminUnreadSupportRes.total || 0,

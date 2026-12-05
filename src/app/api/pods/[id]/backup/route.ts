@@ -10,11 +10,17 @@ import {
   deleteBackupConfig,
   getPodBackupConfigs,
   triggerPodBackup,
+  updateBackupConfig,
 } from "@/lib/lium/client";
 
 const backupActionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("now"),
+    name: z.string().trim().min(1).max(120).optional(),
+    description: z.string().trim().max(300).optional(),
+  }),
+  z.object({
+    action: z.literal("trigger"),
     name: z.string().trim().min(1).max(120).optional(),
     description: z.string().trim().max(300).optional(),
   }),
@@ -71,13 +77,21 @@ export async function POST(
     const body = backupActionSchema.parse(await req.json());
 
     if (body.action === "schedule") {
-      const config = await createBackupConfig({
-        pod_id: pod.lium_pod_id,
-        backup_path: body.backupPath,
-        backup_frequency_hours: body.frequencyHours,
-        retention_days: body.retentionDays,
-      });
-      return NextResponse.json({ config }, { status: 201 });
+      const existingConfigs = await getPodBackupConfigs(pod.lium_pod_id);
+      const existing = existingConfigs[0];
+      const config = existing
+        ? await updateBackupConfig(existing.id, {
+            backup_path: body.backupPath,
+            backup_frequency_hours: body.frequencyHours,
+            retention_days: body.retentionDays,
+          })
+        : await createBackupConfig({
+            pod_id: pod.lium_pod_id,
+            backup_path: body.backupPath,
+            backup_frequency_hours: body.frequencyHours,
+            retention_days: body.retentionDays,
+          });
+      return NextResponse.json({ config }, { status: existing ? 200 : 201 });
     }
 
     // Immediate manual backup

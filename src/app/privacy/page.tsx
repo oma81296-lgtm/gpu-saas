@@ -44,8 +44,22 @@ export default function PrivacyPage() {
       <h2>4. Data Retention &amp; Deletion</h2>
       <p>
         You may delete SSH keys, volumes, and backups at any time from the
-        Console. Financial ledger records are retained as required for tax and
+        Console. Financial ledger records and tax invoices issued through our
+        Merchant of Record (Creem) are retained as required for tax and
         accounting compliance.
+      </p>
+
+      <h2>5. Privacy Inquiries &amp; Contact</h2>
+      <p>
+        To request account deletion, data export, or ask questions about this
+        Privacy Policy, email{" "}
+        <a
+          href={`mailto:${BRAND.supportEmail}`}
+          className="text-emerald-400 hover:underline"
+        >
+          {BRAND.supportEmail}
+        </a>
+        .
       </p>
     </LegalShell>
   );

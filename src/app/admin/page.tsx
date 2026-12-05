@@ -17,6 +17,7 @@ import {
   Plus,
   Power,
   Send,
+  Server,
   ShieldCheck,
   Sliders,
   Trash2,
@@ -35,6 +36,7 @@ import type { LiveGpuModelSummary } from "@/lib/pricing";
 import { formatMicroUsd, formatUsd } from "@/lib/brand";
 import { useAuth } from "@/components/auth-provider";
 import { AdminShell, type AdminTabKey } from "@/components/admin/admin-shell";
+import { AdminPodsPanel } from "@/components/admin/admin-pods-panel";
 import { AdminSupportPanel } from "@/components/admin/admin-support-panel";
 import { Badge, Button, Card, Input, Label, Select } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -133,6 +135,12 @@ export default function AdminPage() {
   const [creditUserId, setCreditUserId] = useState("");
   const [creditAmount, setCreditAmount] = useState("10");
   const [creditNote, setCreditNote] = useState("Manual goodwill credit");
+  const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({});
+  const [savingQuotaUserId, setSavingQuotaUserId] = useState<string | null>(null);
+  const [globalPodCap, setGlobalPodCap] = useState("2");
+  const [applyGlobalToExisting, setApplyGlobalToExisting] = useState(false);
+  const [includeAdminsInGlobal, setIncludeAdminsInGlobal] = useState(false);
+  const [savingGlobalQuota, setSavingGlobalQuota] = useState(false);
 
   // Alert form
   const [thresholdUsd, setThresholdUsd] = useState("100");
@@ -160,13 +168,14 @@ export default function AdminPage() {
   const loadAll = useCallback(async () => {
     if (!userId || !isAdmin) return;
     try {
-      const [ovRes, prRes, tplRes, usRes, ntRes, alRes] = await Promise.all([
+      const [ovRes, prRes, tplRes, usRes, ntRes, alRes, qRes] = await Promise.all([
         authFetch("/api/admin/overview"),
         authFetch("/api/admin/pricing"),
         authFetch("/api/admin/templates"),
         authFetch("/api/admin/credits"),
         authFetch("/api/admin/notifications"),
         authFetch("/api/admin/alerts"),
+        authFetch("/api/admin/users/quota"),
       ]);
       if (ovRes.ok) setOverview((await ovRes.json()) as OverviewData);
       if (prRes.ok) {
@@ -190,6 +199,12 @@ export default function AdminPage() {
         setUsers(d.users || []);
         if (d.users && d.users.length > 0) {
           setCreditUserId((prev) => prev || d.users![0].user_id);
+        }
+      }
+      if (qRes.ok) {
+        const d = (await qRes.json()) as { defaultMaxConcurrentPods?: number };
+        if (typeof d.defaultMaxConcurrentPods === "number") {
+          setGlobalPodCap(String(d.defaultMaxConcurrentPods));
         }
       }
       if (alRes.ok) {
@@ -428,6 +443,77 @@ export default function AdminPage() {
       await loadAll();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Adjustment failed");
+    }
+  }
+
+  async function handleUpdateQuota(targetUserId: string, rawValue: string) {
+    const parsed = Number(rawValue);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100) {
+      toast.error("Pod cap must be a whole number between 0 and 100.");
+      return;
+    }
+    setSavingQuotaUserId(targetUserId);
+    try {
+      const res = await authFetch("/api/admin/users/quota", {
+        method: "PATCH",
+        body: JSON.stringify({
+          userId: targetUserId,
+          maxConcurrentPods: parsed,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || "Failed to update pod cap");
+      toast.success(`Concurrent pod cap updated to ${parsed}.`);
+      setQuotaDrafts((prev) => {
+        const next = { ...prev };
+        delete next[targetUserId];
+        return next;
+      });
+      await loadAll();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update pod cap");
+    } finally {
+      setSavingQuotaUserId(null);
+    }
+  }
+
+  async function handleSaveGlobalQuota(e: React.FormEvent) {
+    e.preventDefault();
+    const parsed = Number(globalPodCap);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100) {
+      toast.error("Global pod cap must be a whole number between 0 and 100.");
+      return;
+    }
+    setSavingGlobalQuota(true);
+    try {
+      const res = await authFetch("/api/admin/users/quota", {
+        method: "PUT",
+        body: JSON.stringify({
+          defaultMaxConcurrentPods: parsed,
+          applyToExistingUsers: applyGlobalToExisting,
+          includeAdmins: applyGlobalToExisting && includeAdminsInGlobal,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        updatedUsersCount?: number;
+      };
+      if (!res.ok) throw new Error(data.error || "Failed to save global pod cap");
+      toast.success(
+        applyGlobalToExisting
+          ? `Global default set to ${parsed} and applied to ${data.updatedUsersCount ?? 0} user(s).`
+          : `Global default pod cap for new users set to ${parsed}.`
+      );
+      setApplyGlobalToExisting(false);
+      setIncludeAdminsInGlobal(false);
+      setQuotaDrafts({});
+      await loadAll();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to save global pod cap"
+      );
+    } finally {
+      setSavingGlobalQuota(false);
     }
   }
 
@@ -695,6 +781,7 @@ export default function AdminPage() {
               {(
                 [
                   ["overview", "Overview", Activity],
+                  ["pods", "Pods & Logs", Server],
                   ["support", "Support", LifeBuoy],
                   ["pricing", "Pricing Rules", Sliders],
                   ["templates", "Templates", Layers],
@@ -720,6 +807,8 @@ export default function AdminPage() {
               ))}
             </div>
           </div>
+
+          {tab === "pods" && <AdminPodsPanel />}
 
           {tab === "overview" && !overview && (
             <div className="space-y-6">
@@ -1331,47 +1420,113 @@ export default function AdminPage() {
 
           {tab === "users" && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              <Card className="p-5">
-                <h2 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
-                  <DollarSign className="h-4 w-4 text-emerald-400" />
-                  Manual Credit Adjustment
-                </h2>
-                <form onSubmit={handleAdjustCredits} className="space-y-3">
-                  <div className="space-y-1">
-                    <Label>User</Label>
-                    <Select
-                      value={creditUserId}
-                      onChange={(e) => setCreditUserId(e.target.value)}
+              <div className="space-y-6">
+                <Card className="p-5">
+                  <h2 className="text-sm font-semibold text-white mb-1 flex items-center gap-2">
+                    <Sliders className="h-4 w-4 text-emerald-400" />
+                    Global Pod Quota
+                  </h2>
+                  <p className="text-[11px] text-zinc-400 mb-4">
+                    Default concurrent pod cap for new signups. Individual users
+                    can still be overridden in the table.
+                  </p>
+                  <form onSubmit={handleSaveGlobalQuota} className="space-y-3">
+                    <div className="space-y-1">
+                      <Label>Default Concurrent Pod Cap (0–100)</Label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        step={1}
+                        required
+                        value={globalPodCap}
+                        onChange={(e) => setGlobalPodCap(e.target.value)}
+                      />
+                    </div>
+                    <label className="flex items-start gap-2 text-xs text-zinc-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={applyGlobalToExisting}
+                        onChange={(e) => {
+                          setApplyGlobalToExisting(e.target.checked);
+                          if (!e.target.checked) setIncludeAdminsInGlobal(false);
+                        }}
+                        className="mt-0.5 accent-emerald-500"
+                      />
+                      <span>
+                        Also apply to all existing standard users
+                      </span>
+                    </label>
+                    {applyGlobalToExisting && (
+                      <label className="flex items-start gap-2 pl-5 text-xs text-zinc-400 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={includeAdminsInGlobal}
+                          onChange={(e) =>
+                            setIncludeAdminsInGlobal(e.target.checked)
+                          }
+                          className="mt-0.5 accent-emerald-500"
+                        />
+                        <span>Include admin accounts too</span>
+                      </label>
+                    )}
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={savingGlobalQuota}
+                      className="w-full"
                     >
-                      {users.map((u) => (
-                        <option key={u.$id} value={u.user_id}>
-                          {u.email || u.user_id} ({formatMicroUsd(u.balance_micro_usd)})
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                  <div className="space-y-1">
-                    <Label>Amount USD (positive to grant, negative to deduct)</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      value={creditAmount}
-                      onChange={(e) => setCreditAmount(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label>Audit Note</Label>
-                    <Input
-                      required
-                      value={creditNote}
-                      onChange={(e) => setCreditNote(e.target.value)}
-                    />
-                  </div>
-                  <Button type="submit" size="sm" className="w-full">
-                    Apply Adjustment
-                  </Button>
-                </form>
-              </Card>
+                      {savingGlobalQuota
+                        ? "Saving..."
+                        : applyGlobalToExisting
+                          ? "Save & Apply Globally"
+                          : "Save Global Default"}
+                    </Button>
+                  </form>
+                </Card>
+
+                <Card className="p-5">
+                  <h2 className="text-sm font-semibold text-white mb-4 flex items-center gap-2">
+                    <DollarSign className="h-4 w-4 text-emerald-400" />
+                    Manual Credit Adjustment
+                  </h2>
+                  <form onSubmit={handleAdjustCredits} className="space-y-3">
+                    <div className="space-y-1">
+                      <Label>User</Label>
+                      <Select
+                        value={creditUserId}
+                        onChange={(e) => setCreditUserId(e.target.value)}
+                      >
+                        {users.map((u) => (
+                          <option key={u.$id} value={u.user_id}>
+                            {u.email || u.user_id} ({formatMicroUsd(u.balance_micro_usd)})
+                          </option>
+                        ))}
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label>Amount USD (positive to grant, negative to deduct)</Label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        value={creditAmount}
+                        onChange={(e) => setCreditAmount(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label>Audit Note</Label>
+                      <Input
+                        required
+                        value={creditNote}
+                        onChange={(e) => setCreditNote(e.target.value)}
+                      />
+                    </div>
+                    <Button type="submit" size="sm" className="w-full">
+                      Apply Adjustment
+                    </Button>
+                  </form>
+                </Card>
+              </div>
 
               <Card className="lg:col-span-2 overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -1400,7 +1555,44 @@ export default function AdminPage() {
                           </Badge>
                         </td>
                         <td className="px-4 py-3 text-right font-mono">
-                          {u.max_concurrent_pods}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={100}
+                              step={1}
+                              aria-label={`Concurrent pod cap for ${u.email || u.user_id}`}
+                              value={
+                                quotaDrafts[u.user_id] ??
+                                String(u.max_concurrent_pods ?? 2)
+                              }
+                              onChange={(e) =>
+                                setQuotaDrafts((prev) => ({
+                                  ...prev,
+                                  [u.user_id]: e.target.value,
+                                }))
+                              }
+                              className="w-16 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-right text-xs font-mono text-white focus:border-emerald-500/60 focus:outline-none"
+                            />
+                            {quotaDrafts[u.user_id] !== undefined &&
+                              quotaDrafts[u.user_id] !==
+                                String(u.max_concurrent_pods ?? 2) && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={savingQuotaUserId === u.user_id}
+                                  onClick={() =>
+                                    void handleUpdateQuota(
+                                      u.user_id,
+                                      quotaDrafts[u.user_id]
+                                    )
+                                  }
+                                  className="h-7 px-2 text-[11px]"
+                                >
+                                  {savingQuotaUserId === u.user_id ? "..." : "Save"}
+                                </Button>
+                              )}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-right font-mono text-emerald-400">
                           {formatMicroUsd(u.balance_micro_usd)}
@@ -1496,7 +1688,7 @@ export default function AdminPage() {
                       <Input
                         value={notifActionUrl}
                         onChange={(e) => setNotifActionUrl(e.target.value)}
-                        placeholder="/marketplace"
+                        placeholder="/browse"
                       />
                     </div>
                   </div>
@@ -1660,7 +1852,7 @@ export default function AdminPage() {
                     type="email"
                     value={alertEmail}
                     onChange={(e) => setAlertEmail(e.target.value)}
-                    placeholder="ops@voltgpu.io"
+                    placeholder="ops@voltgpu.cloud"
                   />
                 </div>
 

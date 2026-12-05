@@ -3,8 +3,14 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ["ssh2"],
-  typescript: {
-    ignoreBuildErrors: true,
+  async redirects() {
+    return [
+      {
+        source: "/marketplace",
+        destination: "/browse",
+        permanent: true,
+      },
+    ];
   },
   experimental: {
     cpus: 1,

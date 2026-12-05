@@ -10,15 +10,15 @@ import {
   BookOpen,
   Cpu,
   CreditCard,
+  ExternalLink,
   HardDrive,
   KeyRound,
   KeySquare,
   LayoutDashboard,
   LifeBuoy,
-  LogOut,
+  LogIn,
   Plus,
   Server,
-  Wallet,
 } from "lucide-react";
 import { BRAND, formatMicroUsd } from "@/lib/brand";
 import { getDocsHref } from "@/lib/domains";
@@ -28,7 +28,7 @@ import { useTopUp } from "./topup-provider";
 import { BrandMark, BrandWordmark } from "./brand-logo";
 import { NotificationBar } from "./notification-bar";
 import { UserProfileMenu } from "./user-profile-menu";
-import { Badge, Button } from "./ui/primitives";
+import { Button } from "./ui/primitives";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -52,7 +52,9 @@ import {
   SidebarMenuItem,
   SidebarProvider,
   SidebarRail,
+  SidebarSeparator,
   SidebarTrigger,
+  useSidebar,
 } from "./ui/sidebar";
 
 const CONSOLE_NAV = [
@@ -60,7 +62,7 @@ const CONSOLE_NAV = [
 ];
 
 const COMPUTE_NAV = [
-  { href: "/marketplace", label: "GPU Marketplace", icon: Cpu },
+  { href: "/browse", label: "Browse GPUs", icon: Cpu },
   { href: "/pods", label: "My Pods", icon: Server },
 ];
 
@@ -69,16 +71,22 @@ const STORAGE_NAV = [
   { href: "/backups", label: "Backups", icon: ArchiveRestore },
 ];
 
-const DEVELOPERS_NAV = [
+const SECURITY_NAV = [
   { href: "/api-keys", label: "API Keys", icon: KeySquare },
   { href: "/ssh-keys", label: "SSH Keys", icon: KeyRound },
-  { href: "/docs", label: "Documentation", icon: BookOpen },
 ];
 
 const BILLING_NAV = [
+  { href: "/billing", label: "Billing", icon: CreditCard },
   { href: "/usage", label: "Usage", icon: BarChart3 },
-  { href: "/billing", label: "Billing & Credits", icon: CreditCard },
-  { href: "/support", label: "Support", icon: LifeBuoy },
+];
+
+const DOCS_NAV = [
+  { href: "/docs", label: "Docs", icon: BookOpen },
+];
+
+const SUPPORT_NAV = [
+  { href: "/tickets", label: "My Tickets", icon: LifeBuoy },
 ];
 
 export interface ConsoleBreadcrumbItem {
@@ -103,20 +111,42 @@ const ROUTE_BREADCRUMBS: Record<string, { section?: string; title: string }> = {
     ])
   ),
   ...Object.fromEntries(
-    DEVELOPERS_NAV.map((item) => [
+    SECURITY_NAV.map((item) => [
       item.href,
-      { section: "Developers", title: item.label },
+      { section: "Security", title: item.label },
     ])
   ),
   ...Object.fromEntries(
     BILLING_NAV.map((item) => [
       item.href,
-      { section: "Billing & Support", title: item.label },
+      item.label === "Billing"
+        ? { title: item.label }
+        : { section: "Billing", title: item.label },
+    ])
+  ),
+  ...Object.fromEntries(
+    DOCS_NAV.map((item) => [item.href, { title: item.label }])
+  ),
+  ...Object.fromEntries(
+    SUPPORT_NAV.map((item) => [
+      item.href,
+      { section: "Support", title: item.label },
     ])
   ),
   "/account": { title: "Account & Security" },
   "/admin": { section: "Operator", title: "Operations Suite" },
 };
+
+function SidebarMobileAutoClose() {
+  const pathname = usePathname();
+  const { setOpenMobile } = useSidebar();
+
+  React.useEffect(() => {
+    setOpenMobile(false);
+  }, [pathname, setOpenMobile]);
+
+  return null;
+}
 
 export function AppShell({
   children,
@@ -127,7 +157,7 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { user, loading, mfaRequired, logout, configured, refreshProfile } = useAuth();
+  const { user, loading, mfaRequired, configured, refreshProfile } = useAuth();
   const { openTopUpModal } = useTopUp();
   const docsLink = getDocsHref("/");
 
@@ -178,9 +208,10 @@ export function AppShell({
 
   return (
     <SidebarProvider>
+      <SidebarMobileAutoClose />
       <Sidebar
         collapsible="icon"
-        className="border-r border-zinc-800/90 bg-zinc-950"
+        className="border-r border-zinc-800/90"
       >
         <SidebarHeader className="border-b border-zinc-800/80 p-2 py-3">
           <div className="flex items-center justify-between gap-1 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:gap-2">
@@ -302,24 +333,17 @@ export function AppShell({
 
           <SidebarGroup>
             <SidebarGroupLabel className="text-[11px] uppercase tracking-wider text-zinc-500">
-              Developers
+              Security
             </SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
-                {DEVELOPERS_NAV.map((item) => {
+                {SECURITY_NAV.map((item) => {
                   const Icon = item.icon;
-                  const isDocs = item.href === "/docs";
-                  const active = !isDocs && pathname.startsWith(item.href);
-                  const renderEl =
-                    isDocs && docsLink.external ? (
-                      <a href={docsLink.href} />
-                    ) : (
-                      <Link href={isDocs ? docsLink.href : item.href} />
-                    );
+                  const active = pathname.startsWith(item.href);
                   return (
                     <SidebarMenuItem key={item.href}>
                       <SidebarMenuButton
-                        render={renderEl}
+                        render={<Link href={item.href} />}
                         isActive={active}
                         tooltip={item.label}
                         className={cn(
@@ -340,21 +364,96 @@ export function AppShell({
 
           <SidebarGroup>
             <SidebarGroupLabel className="text-[11px] uppercase tracking-wider text-zinc-500">
-              Billing &amp; Support
+              Billing
             </SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu>
                 {BILLING_NAV.map((item) => {
                   const Icon = item.icon;
                   const active = pathname.startsWith(item.href);
-                  const unreadSupport =
-                    item.href === "/support" ? user?.unreadSupportCount || 0 : 0;
                   return (
                     <SidebarMenuItem key={item.href}>
                       <SidebarMenuButton
                         render={<Link href={item.href} />}
                         isActive={active}
                         tooltip={item.label}
+                        className={cn(
+                          active
+                            ? "bg-emerald-500/15 text-emerald-300 font-medium"
+                            : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
+                        )}
+                      >
+                        <Icon />
+                        <span>{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+
+          <SidebarGroup>
+            <SidebarGroupLabel className="text-[11px] uppercase tracking-wider text-zinc-500">
+              Documentation
+            </SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {DOCS_NAV.map((item) => {
+                  const Icon = item.icon;
+                  const renderEl = docsLink.external ? (
+                    <a
+                      href={docsLink.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    />
+                  ) : (
+                    <Link
+                      href={docsLink.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    />
+                  );
+                  return (
+                    <SidebarMenuItem key={item.href}>
+                      <SidebarMenuButton
+                        render={renderEl}
+                        isActive={false}
+                        tooltip={item.label}
+                        className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
+                      >
+                        <Icon />
+                        <span className="flex-1">{item.label}</span>
+                        <ExternalLink className="ml-auto size-3.5! text-zinc-500 group-data-[collapsible=icon]:hidden" />
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+
+          <SidebarSeparator className="mt-auto mx-3 bg-zinc-800/80" />
+          <SidebarGroup>
+            <SidebarGroupLabel className="text-[11px] uppercase tracking-wider text-zinc-500">
+              Support
+            </SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {SUPPORT_NAV.map((item) => {
+                  const Icon = item.icon;
+                  const active = pathname.startsWith(item.href);
+                  const unreadSupport = user?.unreadSupportCount || 0;
+                  return (
+                    <SidebarMenuItem key={item.href}>
+                      <SidebarMenuButton
+                        render={<Link href={item.href} />}
+                        isActive={active}
+                        tooltip={
+                          unreadSupport > 0
+                            ? `${item.label} (${unreadSupport} unread)`
+                            : item.label
+                        }
                         className={cn(
                           active
                             ? "bg-emerald-500/15 text-emerald-300 font-medium"
@@ -369,6 +468,12 @@ export function AppShell({
                           </span>
                         )}
                       </SidebarMenuButton>
+                      {unreadSupport > 0 && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1 right-1 hidden size-2 rounded-full bg-emerald-400 ring-2 ring-sidebar group-data-[collapsible=icon]:block"
+                        />
+                      )}
                     </SidebarMenuItem>
                   );
                 })}
@@ -377,44 +482,8 @@ export function AppShell({
           </SidebarGroup>
         </SidebarContent>
 
-        <SidebarFooter className="border-t border-zinc-800/80 p-2 space-y-2">
-          {user ? (
-            <>
-              <Link
-                href="/billing"
-                className="flex items-center justify-between rounded-lg border border-zinc-800 bg-zinc-900/80 px-3 py-2 text-xs hover:border-emerald-500/40 transition-colors group-data-[collapsible=icon]:hidden"
-              >
-                <div className="flex items-center gap-2 text-zinc-400">
-                  <Wallet className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>Credits</span>
-                </div>
-                <span className="font-mono font-semibold text-emerald-400 tabular-nums">
-                  {formatMicroUsd(user.balanceMicroUsd)}
-                </span>
-              </Link>
-              <div className="flex items-center justify-between gap-2 px-1 group-data-[collapsible=icon]:justify-center">
-                <div className="min-w-0 group-data-[collapsible=icon]:hidden">
-                  <div className="truncate text-xs font-medium text-zinc-200">
-                    {user.name || "Account"}
-                  </div>
-                  <div className="truncate text-[11px] text-zinc-500">
-                    {user.email}
-                  </div>
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={async () => {
-                    await logout();
-                    router.push("/login");
-                  }}
-                  title="Sign out"
-                >
-                  <LogOut className="h-4 w-4 text-zinc-400" />
-                </Button>
-              </div>
-            </>
-          ) : (
+        {!user && (
+          <SidebarFooter className="border-t border-zinc-800/80 p-2 space-y-2">
             <div className="flex flex-col gap-2 group-data-[collapsible=icon]:hidden">
               <Link href="/login">
                 <Button variant="secondary" size="sm" className="w-full">
@@ -427,8 +496,20 @@ export function AppShell({
                 </Button>
               </Link>
             </div>
-          )}
-        </SidebarFooter>
+            <SidebarMenu className="hidden group-data-[collapsible=icon]:flex">
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  render={<Link href="/login" />}
+                  tooltip="Sign in"
+                  className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
+                >
+                  <LogIn />
+                  <span>Sign in</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarFooter>
+        )}
         <SidebarRail />
       </Sidebar>
 

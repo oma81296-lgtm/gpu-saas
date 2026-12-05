@@ -1,9 +1,14 @@
 import crypto from "node:crypto";
 import { BRAND, CREDIT_PACKS } from "./brand";
 
-const CREEM_BASE = (
-  process.env.CREEM_API_BASE_URL || "https://test-api.creem.io"
-).replace(/\/$/, "");
+const CREEM_SIGNED_REDIRECT_KEYS = new Set([
+  "request_id",
+  "checkout_id",
+  "order_id",
+  "customer_id",
+  "subscription_id",
+  "product_id",
+]);
 
 export type CreemCheckoutMode = "overlay" | "hosted";
 
@@ -24,22 +29,81 @@ function getCreemApiKey(): string {
   return apiKey;
 }
 
+export function isCreemTestMode(): boolean {
+  const apiKey = (process.env.CREEM_API_KEY || "").trim();
+  if (apiKey.startsWith("creem_test_")) return true;
+  if (apiKey.startsWith("creem_")) return false;
+  const base = (
+    process.env.CREEM_API_BASE_URL || "https://test-api.creem.io"
+  ).toLowerCase();
+  return base.includes("test-api.creem.io");
+}
+
+function getCreemBaseUrl(apiKey: string): string {
+  const isTestKey = apiKey.startsWith("creem_test_");
+  const defaultBase = isTestKey
+    ? "https://test-api.creem.io"
+    : "https://api.creem.io";
+  const base = (process.env.CREEM_API_BASE_URL || defaultBase)
+    .trim()
+    .replace(/\/$/, "");
+  const isTestBase = base.toLowerCase().includes("test-api.creem.io");
+
+  if (isTestKey && !isTestBase) {
+    throw new Error(
+      "Creem configuration mismatch: test API key (creem_test_*) cannot be used with live CREEM_API_BASE_URL."
+    );
+  }
+  if (!isTestKey && isTestBase) {
+    throw new Error(
+      "Creem configuration mismatch: live API key cannot be used with sandbox CREEM_API_BASE_URL (test-api.creem.io)."
+    );
+  }
+
+  return base;
+}
+
+function resolveProductIdForPack(
+  pack: (typeof CREDIT_PACKS)[number]
+): string | null {
+  const envId = (process.env[pack.envKey] || "").trim();
+  if (envId) return envId;
+  // Never fall back to hardcoded test-mode product IDs when running in live mode
+  if (!isCreemTestMode()) return null;
+  return pack.defaultProductId;
+}
+
 export function getCreditPack(packId: string) {
   const pack = CREDIT_PACKS.find((p) => p.id === packId);
   if (!pack) return null;
-  const productId = process.env[pack.envKey] || pack.defaultProductId;
+  const productId = resolveProductIdForPack(pack);
+  if (!productId) {
+    throw new Error(
+      `Missing live Creem product ID environment variable: ${pack.envKey}`
+    );
+  }
   return { ...pack, productId };
 }
 
 export function getCreditPackByProductId(productId: string | undefined) {
   if (!productId) return null;
   for (const pack of CREDIT_PACKS) {
-    const configuredId = process.env[pack.envKey] || pack.defaultProductId;
-    if (configuredId === productId) {
+    const configuredId = resolveProductIdForPack(pack);
+    if (configuredId && configuredId === productId) {
       return { ...pack, productId: configuredId };
     }
   }
   return null;
+}
+
+/**
+ * Builds the canonical ledger `reference_id` for a Creem order top-up.
+ * Always keyed strictly on Creem's `order.id` so `/api/billing/verify`,
+ * `checkout.completed` webhooks, and refund/dispute lookups share the
+ * exact same key and can never diverge into a double-credit.
+ */
+export function buildCreemOrderReferenceId(orderId: string): string {
+  return `creem_order_${orderId.trim()}`;
 }
 
 /**
@@ -61,6 +125,16 @@ export function resolveAuthoritativeCreditPack(params: {
   return byProduct || byPackId;
 }
 
+function normalizeHost(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return "";
+  try {
+    return new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`).hostname.toLowerCase();
+  } catch {
+    return trimmed.replace(/^https?:\/\//, "").split("/")[0];
+  }
+}
+
 /**
  * Validates that a checkout URL returned by Creem is HTTPS and belongs to
  * Creem's official checkout domains (or an explicitly configured custom domain).
@@ -70,9 +144,11 @@ export function isTrustedCreemCheckoutUrl(rawUrl: string): boolean {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== "https:") return false;
     const host = parsed.hostname.toLowerCase();
-    const customHost = (process.env.CREEM_CHECKOUT_DOMAIN || "")
-      .trim()
-      .toLowerCase();
+    const customHost = normalizeHost(
+      process.env.CREEM_CHECKOUT_DOMAIN ||
+        process.env.NEXT_PUBLIC_CREEM_CHECKOUT_DOMAIN ||
+        ""
+    );
     if (customHost && host === customHost) return true;
     return host === "creem.io" || host.endsWith(".creem.io");
   } catch {
@@ -120,7 +196,8 @@ export async function createCreemCheckout(params: {
     payload.success_url = `${BRAND.appUrl.replace(/\/$/, "")}/billing?status=success&pack=${pack.id}`;
   }
 
-  const res = await fetch(`${CREEM_BASE}/v1/checkouts`, {
+  const creemBase = getCreemBaseUrl(apiKey);
+  const res = await fetch(`${creemBase}/v1/checkouts`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -167,8 +244,9 @@ export async function getCreemCheckout(
   }
 
   const apiKey = getCreemApiKey();
+  const creemBase = getCreemBaseUrl(apiKey);
   const res = await fetch(
-    `${CREEM_BASE}/v1/checkouts?checkout_id=${encodeURIComponent(cleanId)}`,
+    `${creemBase}/v1/checkouts?checkout_id=${encodeURIComponent(cleanId)}`,
     {
       method: "GET",
       headers: {
@@ -206,8 +284,9 @@ export function verifyCreemWebhookSignature(
 
 /**
  * Verifies Creem's hosted-checkout redirect URL signature per official spec:
- * non-empty params in arrival order (excluding `signature`), joined with `|`,
- * suffixed with `|salt=${apiKey}`, SHA-256 hex digest compared in constant time.
+ * non-empty Creem redirect params in arrival order formatted as `key=value`,
+ * joined with `|`, suffixed with `|salt=${apiKey}`, SHA-256 hex digest
+ * compared in constant time. Custom app params (e.g. `status`, `pack`) are ignored.
  */
 export function verifyCreemRedirectSignature(rawQueryString: string): boolean {
   let apiKey: string;
@@ -230,10 +309,13 @@ export function verifyCreemRedirectSignature(rawQueryString: string): boolean {
       providedSignature = value.trim();
       continue;
     }
+    if (!CREEM_SIGNED_REDIRECT_KEYS.has(key)) {
+      continue;
+    }
     if (!value || value === "null" || value === "undefined") {
       continue;
     }
-    parts.push(value);
+    parts.push(`${key}=${value}`);
   }
 
   if (!providedSignature || parts.length === 0) return false;

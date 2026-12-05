@@ -6,7 +6,7 @@ import { LiumApiError } from "./lium/client";
 const UPSTREAM_ACCOUNT_OR_AUTH_RE =
   /insufficient\s+balance|no\s+balance|top\s*up|\/billing\b|api\s*key/i;
 
-function scrubUpstreamBranding(message: string): string {
+export function scrubUpstreamBranding(message: string): string {
   return message
     .replace(/https?:\/\/[^\s]*lium[^\s]*/gi, "")
     .replace(/\blium_api_key\b/gi, "compute provider credentials")

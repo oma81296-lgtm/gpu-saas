@@ -5,11 +5,13 @@ import { handleApiError } from "@/lib/api-error";
 import { sendOperatorAlert } from "@/lib/alerts";
 import { formatMicroUsd } from "@/lib/brand";
 import {
+  buildCreemOrderReferenceId,
   getCreemCheckout,
   resolveAuthoritativeCreditPack,
   verifyCreemRedirectSignature,
 } from "@/lib/creem";
 import { applyLedgerTransaction } from "@/lib/ledger";
+import { checkRateLimit, createRateLimitResponse } from "@/lib/rate-limit";
 
 const verifySchema = z.object({
   checkoutId: z.string().min(4).max(128),
@@ -25,6 +27,20 @@ const verifySchema = z.object({
 export async function POST(req: NextRequest) {
   try {
     const ctx = await requireAuth(req);
+
+    const rl = checkRateLimit({
+      bucket: "billing:verify",
+      key: ctx.userId,
+      limit: 30,
+      windowMs: 60_000,
+    });
+    if (!rl.allowed) {
+      return createRateLimitResponse(
+        rl,
+        "Too many payment verification requests. Please wait a moment and try again."
+      );
+    }
+
     const body = verifySchema.parse(await req.json());
 
     // If a hosted-checkout return query string with a signature is supplied, validate it first.
@@ -53,8 +69,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const orderStatus = (checkout.order?.status || "").toLowerCase();
+    if (orderStatus === "refunded" || orderStatus === "canceled" || orderStatus === "cancelled") {
+      return NextResponse.json(
+        { error: `Checkout order is ${orderStatus} and cannot be credited` },
+        { status: 400 }
+      );
+    }
+
     const isCompleted =
-      checkout.status === "completed" || checkout.order?.status === "paid";
+      checkout.status === "completed" || orderStatus === "paid";
 
     if (!isCompleted) {
       return NextResponse.json(
@@ -79,12 +103,25 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const orderId = checkout.order?.id || checkout.id;
+    const orderId = checkout.order?.id?.trim();
+    if (!orderId) {
+      // Wait for Creem to attach the canonical order ID rather than falling back
+      // to checkout.id, which could diverge from the webhook's reference_id.
+      return NextResponse.json(
+        {
+          status: "pending",
+          credited: false,
+          balanceMicroUsd: ctx.profile.balance_micro_usd,
+        },
+        { status: 202 }
+      );
+    }
+
     const result = await applyLedgerTransaction({
       userId: ctx.userId,
       type: "topup",
       amountMicroUsd: pack.microUsd,
-      referenceId: `creem_order_${orderId}`,
+      referenceId: buildCreemOrderReferenceId(orderId),
       note: `Creem top-up (${pack.label})`,
     });
 

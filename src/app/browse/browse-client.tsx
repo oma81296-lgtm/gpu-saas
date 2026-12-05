@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
@@ -16,17 +17,21 @@ import type { PublicCuratedTemplateDoc } from "@/lib/public-docs";
 import type { PublicMarketplaceGpuNode } from "@/lib/lium/types";
 import { BRAND, formatUsd } from "@/lib/brand";
 import { AppShell } from "@/components/app-shell";
-import { DeployWizard } from "@/components/deploy-wizard";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
-import { Skeleton } from "@/components/ui/skeleton";
+import { BrowseGridSkeleton } from "./browse-skeleton";
 
-export type MarketplaceSortBy =
+const DeployWizard = dynamic(
+  () => import("@/components/deploy-wizard").then((m) => m.DeployWizard),
+  { ssr: false }
+);
+
+export type BrowseSortBy =
   | "price_asc"
   | "price_desc"
   | "vram_desc"
   | "rel_desc";
 
-const VALID_SORTS = new Set<MarketplaceSortBy>([
+const VALID_SORTS = new Set<BrowseSortBy>([
   "price_asc",
   "price_desc",
   "vram_desc",
@@ -36,9 +41,12 @@ const VALID_SORTS = new Set<MarketplaceSortBy>([
 const VALID_MIN_VRAMS = new Set([0, 24, 48, 80]);
 const VALID_MIN_RAMS = new Set([0, 64, 128, 256, 512, 1024]);
 
-function parseSortParam(raw: string | null): MarketplaceSortBy {
-  if (raw && VALID_SORTS.has(raw as MarketplaceSortBy)) {
-    return raw as MarketplaceSortBy;
+const STALE_THRESHOLD_MS = 3 * 60_000;
+const AUTO_REFRESH_THRESHOLD_MS = 2 * 60_000;
+
+function parseSortParam(raw: string | null): BrowseSortBy {
+  if (raw && VALID_SORTS.has(raw as BrowseSortBy)) {
+    return raw as BrowseSortBy;
   }
   return "price_asc";
 }
@@ -59,18 +67,25 @@ function parseMinRamParam(raw: string | null): number {
   return VALID_MIN_RAMS.has(n) ? n : 0;
 }
 
-interface MarketplaceRefreshResult {
+function formatDiskLabel(diskType: string | undefined): string {
+  const normalized = (diskType || "").trim().toUpperCase();
+  if (!normalized || normalized === "UNKNOWN") return "Disk";
+  if (normalized === "NVME") return "NVMe";
+  return normalized;
+}
+
+interface BrowseRefreshResult {
   nodes: PublicMarketplaceGpuNode[];
   generatedAt: string | null;
   templates: PublicCuratedTemplateDoc[] | null;
   templatesWarning: string | null;
 }
 
-async function fetchMarketplaceInventory(
+async function fetchBrowseInventory(
   forceRefresh: boolean,
   shouldFetchTemplates: boolean,
   signal: AbortSignal
-): Promise<MarketplaceRefreshResult> {
+): Promise<BrowseRefreshResult> {
   const gpuPromise = fetch(`/api/gpus${forceRefresh ? "?refresh=1" : ""}`, {
     signal,
   });
@@ -131,7 +146,7 @@ async function fetchMarketplaceInventory(
   };
 }
 
-export interface MarketplaceClientProps {
+export interface BrowseClientProps {
   initialNodes: PublicMarketplaceGpuNode[];
   initialGeneratedAt: string | null;
   initialTemplates: PublicCuratedTemplateDoc[];
@@ -139,13 +154,13 @@ export interface MarketplaceClientProps {
   initialTemplatesWarning: string | null;
 }
 
-export function MarketplaceClient({
+export function BrowseClient({
   initialNodes,
   initialGeneratedAt,
   initialTemplates,
   initialError,
   initialTemplatesWarning,
-}: MarketplaceClientProps) {
+}: BrowseClientProps) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -154,6 +169,7 @@ export function MarketplaceClient({
   const [templates, setTemplates] =
     useState<PublicCuratedTemplateDoc[]>(initialTemplates);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(initialError);
   const [templatesWarning, setTemplatesWarning] = useState<string | null>(
     initialTemplatesWarning
@@ -161,12 +177,14 @@ export function MarketplaceClient({
   const [generatedAt, setGeneratedAt] = useState<string | null>(
     initialGeneratedAt
   );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const [selectedNode, setSelectedNode] =
     useState<PublicMarketplaceGpuNode | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const searchDebounceRef = useRef<number | null>(null);
+  const initialStaleCleanedRef = useRef(false);
 
   // Local input state for lag-free typing, synced with URL `q` param
   const urlSearch = searchParams.get("q") ?? "";
@@ -216,7 +234,7 @@ export function MarketplaceClient({
       count?: number;
       vram?: number;
       ram?: number;
-      sort?: MarketplaceSortBy;
+      sort?: BrowseSortBy;
     }) => {
       const next = new URLSearchParams(searchParams.toString());
 
@@ -265,6 +283,32 @@ export function MarketplaceClient({
     [pathname, router, searchParams]
   );
 
+  // Clean up stale URL filter params on initial SSR hydration if a linked filter is out of stock
+  useEffect(() => {
+    if (initialStaleCleanedRef.current || nodes.length === 0) return;
+    initialStaleCleanedRef.current = true;
+
+    const staleUpdates: { gpu?: string; count?: number } = {};
+
+    if (rawGpuFilter !== "ALL" && !uniqueModels.includes(rawGpuFilter)) {
+      staleUpdates.gpu = "ALL";
+    }
+    if (rawGpuCountFilter > 0 && !uniqueCounts.includes(rawGpuCountFilter)) {
+      staleUpdates.count = 0;
+    }
+
+    if (Object.keys(staleUpdates).length > 0) {
+      updateUrlParams(staleUpdates);
+    }
+  }, [
+    nodes.length,
+    rawGpuCountFilter,
+    rawGpuFilter,
+    uniqueCounts,
+    uniqueModels,
+    updateUrlParams,
+  ]);
+
   const handleSearchChange = useCallback(
     (value: string) => {
       setSearch(value);
@@ -278,13 +322,13 @@ export function MarketplaceClient({
     [updateUrlParams]
   );
 
+  // Only actual filters (not sort order) count as active filters
   const hasActiveFilters =
     search.trim() !== "" ||
     gpuFilter !== "ALL" ||
     gpuCountFilter > 0 ||
     minVram > 0 ||
-    minRam > 0 ||
-    sortBy !== "price_asc";
+    minRam > 0;
 
   const resetFilters = useCallback(() => {
     if (searchDebounceRef.current !== null) {
@@ -297,28 +341,33 @@ export function MarketplaceClient({
       count: 0,
       vram: 0,
       ram: 0,
-      sort: "price_asc",
     });
   }, [updateUrlParams]);
 
   const loadData = useCallback(
-    async (forceRefresh = true) => {
+    async (forceRefresh = true, options?: { silent?: boolean }) => {
+      const silent = options?.silent ?? false;
       abortControllerRef.current?.abort();
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      setLoading(true);
-      setError(null);
+      if (silent) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+        setRefreshing(true);
+        setError(null);
+      }
 
       // Avoid re-fetching templates on inventory refresh unless they failed to load previously
       const shouldFetchTemplates =
         templates.length === 0 || templatesWarning !== null;
-      if (shouldFetchTemplates) {
+      if (shouldFetchTemplates && !silent) {
         setTemplatesWarning(null);
       }
 
       try {
-        const result = await fetchMarketplaceInventory(
+        const result = await fetchBrowseInventory(
           forceRefresh,
           shouldFetchTemplates,
           controller.signal
@@ -327,6 +376,7 @@ export function MarketplaceClient({
 
         setNodes(result.nodes);
         setGeneratedAt(result.generatedAt);
+        setNowMs(Date.now());
         setError(null);
         if (result.templates !== null) {
           setTemplates(result.templates);
@@ -340,6 +390,7 @@ export function MarketplaceClient({
         const nextCounts = new Set(
           result.nodes.map((n) => n.availableGpuCount).filter((c) => c > 0)
         );
+
         const staleUpdates: { gpu?: string; count?: number } = {};
         if (rawGpuFilter !== "ALL" && !nextModels.has(rawGpuFilter)) {
           staleUpdates.gpu = "ALL";
@@ -353,14 +404,17 @@ export function MarketplaceClient({
       } catch (err) {
         if (controller.signal.aborted) return;
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Unable to load GPU inventory. Please try again."
-        );
+        if (!silent) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load GPU inventory. Please try again."
+          );
+        }
       } finally {
         if (abortControllerRef.current === controller) {
           setLoading(false);
+          setRefreshing(false);
         }
       }
     },
@@ -373,6 +427,30 @@ export function MarketplaceClient({
     ]
   );
 
+  // Periodically tick clock to evaluate inventory staleness
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Silently refresh when user returns to a tab with aging inventory
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      const generatedMs = generatedAt ? Date.parse(generatedAt) : 0;
+      const ageMs = generatedMs > 0 ? Date.now() - generatedMs : Infinity;
+      if (ageMs >= AUTO_REFRESH_THRESHOLD_MS) {
+        void loadData(false, { silent: true });
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [generatedAt, loadData]);
+
   useEffect(() => {
     return () => {
       abortControllerRef.current?.abort();
@@ -381,6 +459,12 @@ export function MarketplaceClient({
       }
     };
   }, []);
+
+  const isStale = useMemo(() => {
+    if (!generatedAt) return false;
+    const ts = Date.parse(generatedAt);
+    return Number.isFinite(ts) && nowMs - ts >= STALE_THRESHOLD_MS;
+  }, [generatedAt, nowMs]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -394,7 +478,7 @@ export function MarketplaceClient({
         if (n.ramGb < minRam) return false;
         if (
           q &&
-          !`${n.gpuModel} ${n.country} ${n.city} ${n.interconnect || ""}`
+          !`${n.gpuModel} ${n.country} ${n.city} ${n.interconnect || ""} ${n.diskType || ""}`
             .toLowerCase()
             .includes(q)
         ) {
@@ -420,7 +504,7 @@ export function MarketplaceClient({
           <div>
             <div className="flex items-center gap-2">
               <h1 className="text-2xl font-bold tracking-tight text-white">
-                GPU Marketplace
+                Browse GPUs
               </h1>
               <Badge variant="emerald">
                 <ShieldCheck className="h-3 w-3" />
@@ -432,12 +516,25 @@ export function MarketplaceClient({
           <div className="inline-flex items-center self-start sm:self-auto rounded-lg border border-zinc-800/90 bg-zinc-900/80 shadow-xs overflow-hidden">
             {generatedAt && (
               <>
-                <div className="flex items-center gap-2 px-3 py-2 text-xs text-zinc-400">
+                <div
+                  className="flex items-center gap-2 px-3 py-2 text-xs text-zinc-400"
+                  title={
+                    isStale
+                      ? "Inventory snapshot is over 3 minutes old — click Refresh for latest availability"
+                      : "Live Secure-tier inventory timestamp"
+                  }
+                >
                   <span
-                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]"
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      isStale
+                        ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.65)]"
+                        : "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]"
+                    }`}
                     aria-hidden="true"
                   />
-                  <span className="text-zinc-500">Updated</span>
+                  <span className={isStale ? "text-amber-300" : "text-zinc-500"}>
+                    {isStale ? "Stale" : "Updated"}
+                  </span>
                   <span
                     className="font-mono font-medium text-zinc-200 tabular-nums"
                     suppressHydrationWarning
@@ -445,17 +542,20 @@ export function MarketplaceClient({
                     {new Date(generatedAt).toLocaleTimeString()}
                   </span>
                 </div>
-                <div className="h-4 w-px bg-zinc-800 shrink-0" aria-hidden="true" />
+                <div
+                  className="h-4 w-px bg-zinc-800 shrink-0"
+                  aria-hidden="true"
+                />
               </>
             )}
             <button
               type="button"
               onClick={() => void loadData(true)}
-              disabled={loading}
+              disabled={refreshing}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-zinc-200 hover:bg-zinc-800/80 hover:text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 text-emerald-400 ${loading ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 text-emerald-400 ${refreshing ? "animate-spin" : ""}`}
               />
               <span>Refresh</span>
             </button>
@@ -536,7 +636,7 @@ export function MarketplaceClient({
               value={sortBy}
               onChange={(e) =>
                 updateUrlParams({
-                  sort: e.target.value as MarketplaceSortBy,
+                  sort: e.target.value as BrowseSortBy,
                 })
               }
               aria-label="Sort GPU nodes"
@@ -572,10 +672,10 @@ export function MarketplaceClient({
               variant="secondary"
               size="sm"
               onClick={() => void loadData(true)}
-              disabled={loading}
+              disabled={refreshing}
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+                className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
               />
               Retry
             </Button>
@@ -591,34 +691,7 @@ export function MarketplaceClient({
 
         {/* Grid */}
         {loading ? (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <Card key={i} className="p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="space-y-2">
-                      <Skeleton className="h-4 w-32 bg-zinc-800/80" />
-                      <Skeleton className="h-3 w-24 bg-zinc-800/80" />
-                    </div>
-                    <Skeleton className="h-6 w-16 bg-zinc-800/80" />
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 rounded-lg border border-zinc-800/80 p-2.5">
-                    <Skeleton className="h-8 w-full bg-zinc-800/80" />
-                    <Skeleton className="h-8 w-full bg-zinc-800/80" />
-                    <Skeleton className="h-8 w-full bg-zinc-800/80" />
-                  </div>
-                  <div className="flex gap-1.5">
-                    <Skeleton className="h-5 w-20 bg-zinc-800/80" />
-                    <Skeleton className="h-5 w-16 bg-zinc-800/80" />
-                  </div>
-                </div>
-                <div className="pt-3 border-t border-zinc-800/80 flex items-center justify-between">
-                  <Skeleton className="h-3 w-24 bg-zinc-800/80" />
-                  <Skeleton className="h-8 w-20 rounded-lg bg-zinc-800/80" />
-                </div>
-              </Card>
-            ))}
-          </div>
+          <BrowseGridSkeleton />
         ) : error && nodes.length === 0 ? (
           <Card className="border-red-500/40 bg-red-500/10 p-10 text-center space-y-3">
             <div className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-red-500/15 border border-red-500/30 text-red-400 mx-auto">
@@ -674,14 +747,18 @@ export function MarketplaceClient({
                       </div>
                       <p className="text-xs text-zinc-400 mt-0.5 flex items-center gap-1">
                         <Globe className="h-3 w-3" />
-                        {node.city ? `${node.city}, ${node.country}` : node.country}
+                        {node.city
+                          ? `${node.city}, ${node.country}`
+                          : node.country}
                       </p>
                     </div>
                     <div className="text-right">
                       <div className="font-mono text-lg font-bold text-emerald-400 tabular-nums">
                         {formatUsd(node.retailPricePerGpuHr)}
                       </div>
-                      <div className="text-[11px] text-zinc-500">per GPU / hr</div>
+                      <div className="text-[11px] text-zinc-500">
+                        per GPU / hr
+                      </div>
                     </div>
                   </div>
 
@@ -705,33 +782,27 @@ export function MarketplaceClient({
                       </div>
                     </div>
                     <div>
-                      <div className="text-[11px] text-zinc-500">Disk</div>
+                      <div className="text-[11px] text-zinc-500">
+                        {formatDiskLabel(node.diskType)}
+                      </div>
                       <div className="text-xs font-mono font-medium text-zinc-200">
                         {Math.round(node.diskFreeGb)} GB
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5">
-                    {node.minRentableGpuCount < node.availableGpuCount && (
-                      <Badge variant="violet">
-                        Flexible {node.minRentableGpuCount}–{node.availableGpuCount}x
-                      </Badge>
-                    )}
-                    {node.reliabilityScore !== null && (
-                      <Badge variant="emerald">
-                        {node.reliabilityScore.toFixed(1)}% uptime
-                      </Badge>
-                    )}
-                    {node.interconnect && (
-                      <Badge variant="cyan">
-                        {node.interconnect.toUpperCase()}
-                      </Badge>
-                    )}
-                    {node.cudaDriver && (
-                      <Badge>CUDA {node.cudaDriver}</Badge>
-                    )}
-                  </div>
+                  {(node.interconnect || node.cudaDriver) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {node.interconnect && (
+                        <Badge variant="cyan">
+                          {node.interconnect.toUpperCase()}
+                        </Badge>
+                      )}
+                      {node.cudaDriver && (
+                        <Badge>CUDA {node.cudaDriver}</Badge>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-zinc-800/80 flex items-center justify-between gap-2">

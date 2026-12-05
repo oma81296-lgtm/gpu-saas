@@ -3,11 +3,12 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 import { BrandLogo } from "./brand-logo";
+import { SiteFooter } from "./site-footer";
 import { ThemeToggle } from "./theme-toggle";
 
 export function LegalShell({
   title,
-  updatedAt = "November 2026",
+  updatedAt = "December 2026",
   children,
 }: {
   title: string;
@@ -47,27 +48,7 @@ export function LegalShell({
         </article>
       </main>
 
-      <footer className="border-t border-zinc-800/80 py-6 px-4 sm:px-6 lg:px-8 text-xs text-zinc-500">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <span>
-            © {new Date().getFullYear()} {BRAND.name}. All rights reserved.
-          </span>
-          <div className="flex flex-wrap gap-4">
-            <Link href="/terms" className="hover:text-zinc-200">
-              Terms of Service
-            </Link>
-            <Link href="/privacy" className="hover:text-zinc-200">
-              Privacy Policy
-            </Link>
-            <Link href="/refunds" className="hover:text-zinc-200">
-              Refund Policy
-            </Link>
-            <Link href="/aup" className="hover:text-zinc-200">
-              Acceptable Use &amp; Export Control
-            </Link>
-          </div>
-        </div>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

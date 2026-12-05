@@ -156,7 +156,10 @@ export function NotificationBar() {
             });
             setIndex(0);
 
-            if (doc.action_url?.startsWith("/support")) {
+            if (
+              doc.action_url?.startsWith("/tickets") ||
+              doc.action_url?.startsWith("/support")
+            ) {
               const match = doc.action_url.match(/ticket=([^&]+)/);
               const ticketId = match ? decodeURIComponent(match[1]) : "";
               toast.success(doc.title, {
@@ -167,7 +170,7 @@ export function NotificationBar() {
                       label: doc.action_label || "View Ticket",
                       onClick: () =>
                         router.push(
-                          `/support?ticket=${encodeURIComponent(ticketId)}`
+                          `/tickets?ticket=${encodeURIComponent(ticketId)}`
                         ),
                     }
                   : undefined,

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ID, Query } from "node-appwrite";
+import { Query } from "node-appwrite";
 import { z } from "zod";
 import { APPWRITE_CONFIG, BackupDoc, PodDoc, SshKeyDoc, VolumeDoc } from "@/lib/appwrite/config";
 import { createAdminAppwrite, requireAuth } from "@/lib/appwrite/server";
@@ -24,7 +24,17 @@ import {
   rentPod,
 } from "@/lib/lium/client";
 import { getCuratedTemplates } from "@/lib/marketplace";
+import { prepareTemplateEnvironment } from "@/lib/app-templates";
 import { buildMarketplaceNodes, getActivePricingRules } from "@/lib/pricing";
+import {
+  countActivePodsForUser,
+  isPendingPodReservation,
+  PodQuotaExceededError,
+  releasePodQuotaSlot,
+  reservePodQuotaSlot,
+  resolveMaxConcurrentPods,
+  withUserPodLaunchLock,
+} from "@/lib/pod-quota";
 import { toPublicPod } from "@/lib/public-docs";
 
 const launchPodSchema = z.object({
@@ -123,7 +133,9 @@ export async function GET(req: NextRequest) {
 
     const pods = res.documents as unknown as PodDoc[];
     const activeLocal = pods.filter(
-      (p) => p.status === "starting" || p.status === "running"
+      (p) =>
+        (p.status === "starting" || p.status === "running") &&
+        !isPendingPodReservation(p.lium_pod_id)
     );
 
     // Opportunistically sync live connection details from Lium for active pods
@@ -192,20 +204,21 @@ export async function POST(req: NextRequest) {
     const { databases } = createAdminAppwrite();
     const { databaseId, collections } = APPWRITE_CONFIG;
 
-    // 1. Check concurrency guardrail
-    const activeRes = await databases.listDocuments(databaseId, collections.pods, [
-      Query.equal("user_id", ctx.userId),
-      Query.equal("status", ["starting", "running"]),
-      Query.limit(50),
-    ]);
-    if (activeRes.total >= ctx.profile.max_concurrent_pods) {
-      return NextResponse.json(
-        {
-          error: `Concurrent pod limit reached (${ctx.profile.max_concurrent_pods}). Terminate an existing pod or contact support to raise your quota.`,
-        },
-        { status: 403 }
+    return await withUserPodLaunchLock(ctx.userId, async () => {
+      // 1. Fast-fail concurrency guardrail before external API calls
+      const maxConcurrentPods = resolveMaxConcurrentPods(
+        ctx.profile.max_concurrent_pods
       );
-    }
+      const activeCount = await countActivePodsForUser(databases, ctx.userId);
+      if (activeCount >= maxConcurrentPods) {
+        return NextResponse.json(
+          {
+            error: new PodQuotaExceededError(maxConcurrentPods, activeCount)
+              .message,
+          },
+          { status: 403 }
+        );
+      }
 
     // 2. Verify node is Secure-tier and compute retail rate
     const resolvedExecutorId = decodeGpuId(body.executorId);
@@ -293,6 +306,7 @@ export async function POST(req: NextRequest) {
       }
     }
     let customImageUsed: string | null = null;
+    let appAuthToken: string | null = null;
 
     const needsTempTemplate =
       Boolean(body.customDockerImage) ||
@@ -304,11 +318,14 @@ export async function POST(req: NextRequest) {
       const { image, tag } = parseImageAndTag(rawImage);
       customImageUsed = `${image}:${tag}`;
 
+      const prepared = prepareTemplateEnvironment(image, body.customEnvVars);
+      appAuthToken = prepared.appAuthToken;
+
       const tempTpl = await createTemporaryTemplate({
         name: `voltgpu-${body.podName}-${Date.now()}`,
         docker_image: image,
         docker_image_tag: tag,
-        environment: body.customEnvVars || {},
+        environment: prepared.environment,
         internal_ports:
           body.customPorts && body.customPorts.length > 0
             ? body.customPorts
@@ -359,7 +376,22 @@ export async function POST(req: NextRequest) {
       resolvedLiumBackupLogId = backupDoc.lium_backup_log_id;
     }
 
-    // 6. Rent on Lium tagged with X-Customer-Ref: ctx.userId
+    // 6. Reserve quota slot in DB before calling upstream rentPod (prevents multi-instance races)
+    const reservation = await reservePodQuotaSlot(databases, {
+      userId: ctx.userId,
+      maxConcurrentPods: ctx.profile.max_concurrent_pods,
+      executorId: node.id,
+      podName: body.podName,
+      gpuModel: node.gpuModel,
+      gpuCount,
+      templateId: resolvedTemplateId,
+      templateName: body.templateName || customImageUsed || "Custom",
+      customImage: customImageUsed,
+      wholesaleRateHrMicroUsd: wholesaleHrMicro,
+      retailRateHrMicroUsd: retailHrMicro,
+    });
+
+    // 7. Rent on Lium tagged with X-Customer-Ref: ctx.userId
     let liumPod;
     try {
       liumPod = await rentPod(node.id, ctx.userId, {
@@ -382,6 +414,7 @@ export async function POST(req: NextRequest) {
         expected_price_per_gpu_hour: node.wholesalePricePerGpuHr,
       });
     } catch (rentErr) {
+      await releasePodQuotaSlot(databases, reservation.docId);
       const errMsg =
         rentErr instanceof Error ? rentErr.message : "Unknown provisioning error";
       void sendOperatorAlert({
@@ -403,41 +436,65 @@ export async function POST(req: NextRequest) {
     }
 
     const nowIso = new Date().toISOString();
-    const savedPod = await databases.createDocument(
-      databaseId,
-      collections.pods,
-      ID.unique(),
-      {
-        user_id: ctx.userId,
-        lium_pod_id: liumPod.id,
-        executor_id: node.id,
-        name: body.podName,
-        gpu_model: node.gpuModel,
-        gpu_count: gpuCount,
-        template_id: resolvedTemplateId,
-        template_name: body.templateName || customImageUsed || "Custom",
-        custom_image: customImageUsed,
-        wholesale_rate_hr_micro_usd: wholesaleHrMicro,
-        retail_rate_hr_micro_usd: retailHrMicro,
-        status: mapLiumStatus(liumPod.status || "starting"),
-        ssh_command: liumPod.ssh_connect_cmd || liumPod.starting_ssh_connect_cmd || null,
-        jupyter_url: liumPod.jupyter_url || null,
-        ports_json: liumPod.ports_mapping
-          ? JSON.stringify(liumPod.ports_mapping)
-          : null,
-        started_at: nowIso,
-        last_billed_at: nowIso,
-        stopped_at: null,
-        total_billed_micro_usd: 0,
-        stop_reason: null,
+    const podUpdateData = {
+      lium_pod_id: liumPod.id,
+      status: mapLiumStatus(liumPod.status || "starting"),
+      ssh_command: liumPod.ssh_connect_cmd || liumPod.starting_ssh_connect_cmd || null,
+      jupyter_url: liumPod.jupyter_url || null,
+      ports_json: liumPod.ports_mapping
+        ? JSON.stringify(liumPod.ports_mapping)
+        : null,
+      started_at: nowIso,
+      last_billed_at: nowIso,
+    };
+
+    let savedPod;
+    if (appAuthToken) {
+      try {
+        savedPod = await databases.updateDocument(
+          databaseId,
+          collections.pods,
+          reservation.docId,
+          {
+            ...podUpdateData,
+            app_auth_token: appAuthToken,
+          }
+        );
+      } catch (docErr) {
+        // Gracefully handle environments where setup-appwrite.mjs hasn't added app_auth_token yet
+        const msg = docErr instanceof Error ? docErr.message : "";
+        if (msg.toLowerCase().includes("app_auth_token") || msg.toLowerCase().includes("unknown attribute")) {
+          savedPod = await databases.updateDocument(
+            databaseId,
+            collections.pods,
+            reservation.docId,
+            podUpdateData
+          );
+        } else {
+          throw docErr;
+        }
       }
-    );
+    } else {
+      savedPod = await databases.updateDocument(
+        databaseId,
+        collections.pods,
+        reservation.docId,
+        podUpdateData
+      );
+    }
 
     return NextResponse.json(
-      { pod: toPublicPod(savedPod as unknown as PodDoc) },
+      {
+        pod: toPublicPod(savedPod as unknown as PodDoc),
+        ...(appAuthToken ? { appAuthToken } : {}),
+      },
       { status: 201 }
     );
+    });
   } catch (err) {
+    if (err instanceof PodQuotaExceededError) {
+      return NextResponse.json({ error: err.message }, { status: 403 });
+    }
     return handleApiError(err);
   }
 }

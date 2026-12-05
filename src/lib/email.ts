@@ -60,7 +60,7 @@ export async function sendWelcomeEmail({
   const greeting = displayName ? `Hi ${escapeHtml(displayName)},` : "Hi there,";
   const plainGreeting = displayName ? `Hi ${displayName},` : "Hi there,";
 
-  const marketplaceUrl = `${baseUrl}/marketplace`;
+  const browseUrl = `${baseUrl}/browse`;
   const billingUrl = `${baseUrl}/billing`;
   const docsUrl = `${baseUrl}/docs`;
 
@@ -106,7 +106,7 @@ export async function sendWelcomeEmail({
                     <td style="padding:16px 20px;font-size:14px;line-height:1.7;color:#d4d4d8;">
                       <strong style="color:#ffffff;">Quick start:</strong><br />
                       1. Top up prepaid credits in <a href="${billingUrl}" style="color:#34d399;text-decoration:none;">Billing</a><br />
-                      2. Pick a GPU &amp; template in the <a href="${marketplaceUrl}" style="color:#34d399;text-decoration:none;">Marketplace</a><br />
+                      2. Pick a GPU &amp; template on <a href="${browseUrl}" style="color:#34d399;text-decoration:none;">Browse GPUs</a><br />
                       3. Connect via SSH, Web Console, or our <a href="${docsUrl}/mcp/setup" style="color:#34d399;text-decoration:none;">Remote MCP server</a>
                     </td>
                   </tr>
@@ -115,7 +115,7 @@ export async function sendWelcomeEmail({
                 <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 24px;">
                   <tr>
                     <td style="border-radius:8px;background-color:#10b981;">
-                      <a href="${marketplaceUrl}" style="display:inline-block;padding:12px 22px;font-size:14px;font-weight:600;color:#052e16;text-decoration:none;">
+                      <a href="${browseUrl}" style="display:inline-block;padding:12px 22px;font-size:14px;font-weight:600;color:#052e16;text-decoration:none;">
                         Launch Your First GPU Pod →
                       </a>
                     </td>
@@ -146,7 +146,7 @@ export async function sendWelcomeEmail({
     "",
     "Quick start:",
     `1. Top up prepaid credits: ${billingUrl}`,
-    `2. Deploy a Secure-tier NVIDIA GPU pod: ${marketplaceUrl}`,
+    `2. Deploy a Secure-tier NVIDIA GPU pod: ${browseUrl}`,
     `3. Read the docs & MCP setup guide: ${docsUrl}`,
     "",
     `— The ${BRAND.name} Team`,

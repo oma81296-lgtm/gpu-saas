@@ -6,6 +6,7 @@ import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   Activity,
+  AlertTriangle,
   ArchiveRestore,
   ArrowDown,
   ArrowLeft,
@@ -15,10 +16,17 @@ import {
   Copy,
   Cpu,
   ExternalLink,
+  Eye,
+  EyeOff,
+  FileText,
   Globe,
   HardDrive,
+  History,
+  KeyRound,
   Loader2,
+  Pause,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   Server,
@@ -31,6 +39,7 @@ import {
 import type { PodDoc } from "@/lib/appwrite/config";
 import type { LiumBackupConfig, LiumResetGpuResponse } from "@/lib/lium/types";
 import type { NormalizedPodUtilization } from "@/app/api/pods/[id]/utilization/route";
+import type { PublicPodEvent } from "@/app/api/pods/[id]/events/route";
 import { formatMicroUsd } from "@/lib/brand";
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
@@ -61,6 +70,7 @@ interface PodLiveMeta {
   attachedVolumeName?: string | null;
   attachedVolumePath?: string | null;
   dockerImage?: string | null;
+  appAuthToken?: string | null;
   gpuDriver?: string | null;
   phase?: string | null;
   createProgress?: {
@@ -81,6 +91,7 @@ const KNOWN_PORT_SERVICES: Record<string, string> = {
   "8888": "JupyterLab",
   "8000": "Unsloth Studio / vLLM",
   "8188": "ComfyUI",
+  "8675": "AI Toolkit UI",
   "11434": "Ollama API",
   "7860": "Gradio / WebUI",
   "3000": "Web App",
@@ -161,7 +172,38 @@ function MetricBar({
   );
 }
 
-type DetailTab = "utilization" | "ports" | "backups" | "terminal";
+function extractSseLogLine(rawLine: string): string | null {
+  const line = rawLine.replace(/\r$/, "");
+  if (!line) return null;
+  if (
+    line.startsWith(":") ||
+    line.startsWith("event:") ||
+    line.startsWith("id:") ||
+    line.startsWith("retry:")
+  ) {
+    return null;
+  }
+  if (line.startsWith("data:")) {
+    const payload = line.startsWith("data: ") ? line.slice(6) : line.slice(5);
+    if (!payload || payload === "[DONE]") return null;
+    if (payload.startsWith("{") && payload.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(payload) as Record<string, unknown>;
+        if (typeof parsed.log === "string") return parsed.log;
+        if (typeof parsed.line === "string") return parsed.line;
+        if (typeof parsed.message === "string") return parsed.message;
+        if (typeof parsed.data === "string") return parsed.data;
+        if (parsed.done === true) return null;
+      } catch {
+        // Not valid JSON; treat as plain text line
+      }
+    }
+    return payload;
+  }
+  return line;
+}
+
+type DetailTab = "utilization" | "ports" | "logs" | "backups" | "terminal";
 
 export default function PodDetailsPage() {
   const params = useParams<{ id: string }>();
@@ -173,7 +215,7 @@ export default function PodDetailsPage() {
 
   const initialTab = (searchParams?.get("tab") as DetailTab) || "utilization";
   const [activeTab, setActiveTab] = useState<DetailTab>(
-    ["utilization", "ports", "backups", "terminal"].includes(initialTab)
+    ["utilization", "ports", "logs", "backups", "terminal"].includes(initialTab)
       ? initialTab
       : "utilization"
   );
@@ -190,6 +232,8 @@ export default function PodDetailsPage() {
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const [resetRequestId, setResetRequestId] = useState<string | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
+  const [showAppAuth, setShowAppAuth] = useState(false);
+  const [cachedAppAuth, setCachedAppAuth] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<
     "delete" | "reboot" | "reset-gpu" | null
   >(null);
@@ -212,6 +256,27 @@ export default function PodDetailsPage() {
     durationMs?: number;
   } | null>(null);
 
+  // Ports edit & SSH tunnel state
+  const [editPortsOpen, setEditPortsOpen] = useState(false);
+  const [draftPorts, setDraftPorts] = useState<number[]>([22]);
+  const [newPortInput, setNewPortInput] = useState("");
+  const [portsSaving, setPortsSaving] = useState(false);
+  const [tunnelRemotePort, setTunnelRemotePort] = useState("7860");
+  const [tunnelLocalPort, setTunnelLocalPort] = useState("");
+
+  // Logs & Events tab state
+  const [logsSubTab, setLogsSubTab] = useState<"container" | "events">("container");
+  const [logLines, setLogLines] = useState<string[]>([]);
+  const [logTail, setLogTail] = useState<number>(200);
+  const [logFollow, setLogFollow] = useState<boolean>(true);
+  const [logsStreaming, setLogsStreaming] = useState<boolean>(false);
+  const [logsError, setLogsError] = useState<string | null>(null);
+  const [logsNonce, setLogsNonce] = useState<number>(0);
+  const logBoxRef = useRef<HTMLPreElement | null>(null);
+  const [podEvents, setPodEvents] = useState<PublicPodEvent[]>([]);
+  const [eventsLoading, setEventsLoading] = useState<boolean>(false);
+  const [eventsError, setEventsError] = useState<string | null>(null);
+
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -219,6 +284,16 @@ export default function PodDetailsPage() {
       mountedRef.current = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!podId) return;
+    try {
+      const saved = window.sessionStorage.getItem(`voltgpu:app-auth:${podId}`);
+      if (saved) setCachedAppAuth(saved);
+    } catch {
+      // ignore storage errors
+    }
+  }, [podId]);
 
   const loadPod = useCallback(
     async (silent = false) => {
@@ -315,10 +390,139 @@ export default function PodDetailsPage() {
   }, [user, pod?.status, loadUtilization]);
 
   useEffect(() => {
-    if (activeTab === "backups" && pod && pod.status === "running") {
+    if (activeTab === "backups" && pod?.$id && pod.status === "running") {
       void loadBackupConfigs();
     }
-  }, [activeTab, pod, loadBackupConfigs]);
+  }, [activeTab, pod?.$id, pod?.status, loadBackupConfigs]);
+
+  const loadPodEvents = useCallback(async () => {
+    if (!user || !podId) return;
+    setEventsLoading(true);
+    setEventsError(null);
+    try {
+      const res = await authFetch(`/api/pods/${podId}/events`);
+      const data = (await res.json()) as {
+        events?: PublicPodEvent[];
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Failed to load pod events");
+      if (mountedRef.current) {
+        setPodEvents(data.events || []);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setEventsError(
+          err instanceof Error ? err.message : "Failed to load pod events"
+        );
+      }
+    } finally {
+      if (mountedRef.current) setEventsLoading(false);
+    }
+  }, [user, podId, authFetch]);
+
+  // Load pod lifecycle events when switching to Logs -> Events (or on inactive pods)
+  useEffect(() => {
+    if (activeTab !== "logs" || !user || !pod?.$id) return;
+    if (logsSubTab === "events" || (pod.status !== "running" && pod.status !== "starting")) {
+      void loadPodEvents();
+    }
+  }, [activeTab, logsSubTab, user, pod?.$id, pod?.status, loadPodEvents]);
+
+  // Stream container logs when on Logs -> Container tab for active pods
+  useEffect(() => {
+    if (
+      activeTab !== "logs" ||
+      logsSubTab !== "container" ||
+      !user ||
+      !pod?.$id ||
+      (pod.status !== "running" && pod.status !== "starting")
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    setLogsStreaming(true);
+    setLogsError(null);
+    setLogLines([]);
+
+    (async () => {
+      try {
+        const res = await authFetch(
+          `/api/pods/${pod.$id}/logs?tail=${logTail}&follow=${logFollow ? "true" : "false"}`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          throw new Error(data.error || `Failed to load logs (${res.status})`);
+        }
+        if (!res.body) return;
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split("\n");
+          buffer = parts.pop() || "";
+
+          const incoming: string[] = [];
+          for (const part of parts) {
+            const parsed = extractSseLogLine(part);
+            if (parsed !== null) incoming.push(parsed);
+          }
+          if (incoming.length > 0 && mountedRef.current) {
+            setLogLines((prev) => {
+              const combined = [...prev, ...incoming];
+              return combined.length > 2000
+                ? combined.slice(combined.length - 2000)
+                : combined;
+            });
+          }
+        }
+
+        if (buffer.trim() && mountedRef.current) {
+          const parsed = extractSseLogLine(buffer);
+          if (parsed !== null) {
+            setLogLines((prev) => [...prev, parsed].slice(-2000));
+          }
+        }
+      } catch (err) {
+        if (!controller.signal.aborted && mountedRef.current) {
+          setLogsError(
+            err instanceof Error ? err.message : "Failed to stream container logs"
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted && mountedRef.current) {
+          setLogsStreaming(false);
+        }
+      }
+    })();
+
+    return () => {
+      controller.abort();
+    };
+  }, [
+    activeTab,
+    logsSubTab,
+    user,
+    pod?.$id,
+    pod?.status,
+    logTail,
+    logFollow,
+    logsNonce,
+    authFetch,
+  ]);
+
+  // Auto-scroll container logs to bottom when new lines arrive while following
+  useEffect(() => {
+    if (activeTab === "logs" && logsSubTab === "container" && logBoxRef.current) {
+      logBoxRef.current.scrollTop = logBoxRef.current.scrollHeight;
+    }
+  }, [logLines, activeTab, logsSubTab]);
 
   function copyText(text: string, label: string) {
     navigator.clipboard.writeText(text);
@@ -425,13 +629,14 @@ export default function PodDetailsPage() {
       const res = await authFetch(`/api/pods/${pod.$id}/backup`, {
         method: "POST",
         body: JSON.stringify({
-          action: "trigger",
+          action: "now",
           name: backupName.trim() || `${pod.name}-snapshot`,
         }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error || "Failed to start backup");
       toast.success("Backup started! Track progress on the Backups page.");
+      void loadBackupConfigs();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Backup failed");
     } finally {
@@ -459,7 +664,17 @@ export default function PodDetailsPage() {
       };
       if (!res.ok) throw new Error(data.error || "Failed to save schedule");
       toast.success("Backup schedule saved");
-      if (data.config) setBackupConfigs((prev) => [...prev, data.config!]);
+      if (data.config) {
+        setBackupConfigs((prev) => {
+          const idx = prev.findIndex((c) => c.id === data.config!.id);
+          if (idx >= 0) {
+            const next = [...prev];
+            next[idx] = data.config!;
+            return next;
+          }
+          return [data.config!];
+        });
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Schedule failed");
     } finally {
@@ -518,6 +733,110 @@ export default function PodDetailsPage() {
     () => parsePortRows(pod?.ports_json, liveMeta?.ipAddress),
     [pod?.ports_json, liveMeta?.ipAddress]
   );
+
+  const sshTunnelCommand = useMemo(() => {
+    if (!pod?.ssh_command) return null;
+    const remote = Number(tunnelRemotePort.trim());
+    if (!Number.isInteger(remote) || remote < 1 || remote > 65535) return null;
+    const localNum = tunnelLocalPort.trim() ? Number(tunnelLocalPort.trim()) : remote;
+    const local =
+      Number.isInteger(localNum) && localNum >= 1 && localNum <= 65535
+        ? localNum
+        : remote;
+    const sshRest = pod.ssh_command.replace(/^ssh\s+/, "");
+    return `ssh -L ${local}:localhost:${remote} ${sshRest}`;
+  }, [pod?.ssh_command, tunnelRemotePort, tunnelLocalPort]);
+
+  function openEditPortsModal() {
+    const current = portRows
+      .map((r) => Number(r.internal))
+      .filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535);
+    setDraftPorts(Array.from(new Set([22, ...current])).sort((a, b) => a - b));
+    setNewPortInput("");
+    setEditPortsOpen(true);
+  }
+
+  function addDraftPorts(raw: string) {
+    const tokens = raw
+      .split(/[\s,]+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+    if (tokens.length === 0) return;
+
+    const valid: number[] = [];
+    for (const token of tokens) {
+      const n = Number(token);
+      if (!Number.isInteger(n) || n < 1 || n > 65535) {
+        toast.error(`Invalid port "${token}" (must be 1–65535)`);
+        return;
+      }
+      valid.push(n);
+    }
+
+    setDraftPorts((prev) => {
+      const merged = Array.from(new Set([22, ...prev, ...valid])).sort(
+        (a, b) => a - b
+      );
+      if (merged.length > 30) {
+        toast.error("At most 30 ports can be exposed per pod");
+        return prev;
+      }
+      return merged;
+    });
+    setNewPortInput("");
+  }
+
+  function removeDraftPort(port: number) {
+    if (port === 22) return;
+    setDraftPorts((prev) => prev.filter((p) => p !== port));
+  }
+
+  async function handleSavePorts() {
+    if (!pod) return;
+    let portsToSave = draftPorts;
+    if (newPortInput.trim()) {
+      const tokens = newPortInput
+        .split(/[\s,]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const parsed: number[] = [];
+      for (const token of tokens) {
+        const n = Number(token);
+        if (!Number.isInteger(n) || n < 1 || n > 65535) {
+          toast.error(`Invalid port "${token}" (must be 1–65535)`);
+          return;
+        }
+        parsed.push(n);
+      }
+      portsToSave = Array.from(new Set([22, ...draftPorts, ...parsed])).sort(
+        (a, b) => a - b
+      );
+      if (portsToSave.length > 30) {
+        toast.error("At most 30 ports can be exposed per pod");
+        return;
+      }
+    }
+
+    setPortsSaving(true);
+    try {
+      const res = await authFetch(`/api/pods/${pod.$id}/ports`, {
+        method: "PUT",
+        body: JSON.stringify({ ports: portsToSave }),
+      });
+      const data = (await res.json()) as { pod?: PodDoc; error?: string };
+      if (!res.ok) throw new Error(data.error || "Failed to update ports");
+      if (data.pod) setPod(data.pod);
+      setEditPortsOpen(false);
+      toast.success(
+        "Ports updated! Container is restarting — new mappings will appear automatically."
+      );
+      setTimeout(() => void loadPod(true), 6000);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update ports");
+    } finally {
+      setPortsSaving(false);
+    }
+  }
 
   const avgGpuUtil = useMemo(() => {
     if (!utilization?.gpus?.length) return 0;
@@ -924,6 +1243,59 @@ export default function PodDetailsPage() {
                     )}
                   </div>
                 </div>
+
+                {(() => {
+                  const appAuth =
+                    pod.app_auth_token || liveMeta?.appAuthToken || cachedAppAuth;
+                  if (!appAuth) return null;
+                  const aiToolkitPort = portRows.find((p) => p.internal === "8675");
+                  return (
+                    <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-300">
+                          <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                          Web UI Password
+                        </span>
+                        {aiToolkitPort?.href && (
+                          <a
+                            href={aiToolkitPort.href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-400 hover:text-emerald-300"
+                          >
+                            Open UI
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-950/80 px-2.5 py-1.5">
+                        <code className="flex-1 font-mono text-xs text-zinc-200 truncate">
+                          {showAppAuth ? appAuth : "•".repeat(16)}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => setShowAppAuth((v) => !v)}
+                          className="text-zinc-400 hover:text-white cursor-pointer p-0.5"
+                          title={showAppAuth ? "Hide password" : "Reveal password"}
+                        >
+                          {showAppAuth ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => copyText(appAuth, "Web UI password")}
+                          className="text-zinc-400 hover:text-white cursor-pointer p-0.5"
+                          title="Copy password"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="grid grid-cols-2 gap-3 pt-3 border-t border-zinc-800/80 text-xs">
@@ -963,6 +1335,11 @@ export default function PodDetailsPage() {
                       id: "ports",
                       label: `Ports (${portRows.length})`,
                       icon: Globe,
+                    },
+                    {
+                      id: "logs",
+                      label: "Logs",
+                      icon: FileText,
                     },
                     {
                       id: "backups",
@@ -1256,7 +1633,28 @@ export default function PodDetailsPage() {
 
               {/* PORTS TAB */}
               {activeTab === "ports" && (
-                <div className="space-y-3">
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-white">
+                        Exposed Container Ports
+                      </div>
+                      <p className="text-xs text-zinc-400">
+                        Public TCP/HTTP mappings forwarded into this pod.
+                      </p>
+                    </div>
+                    {isRunning && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={openEditPortsModal}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Expose / Edit Ports
+                      </Button>
+                    )}
+                  </div>
+
                   {portRows.length === 0 ? (
                     <p className="text-sm text-zinc-400 py-6 text-center">
                       No exposed ports recorded for this pod yet.
@@ -1318,6 +1716,314 @@ export default function PodDetailsPage() {
                           ))}
                         </tbody>
                       </table>
+                    </div>
+                  )}
+
+                  {/* Quick SSH Tunnel (Zero-Downtime Alternative) */}
+                  {pod.ssh_command && isRunning && (
+                    <div className="rounded-lg border border-zinc-800 bg-zinc-900/40 p-4 space-y-3">
+                      <div>
+                        <div className="text-xs font-semibold text-white">
+                          Quick SSH Tunnel (No Restart)
+                        </div>
+                        <p className="text-xs text-zinc-400">
+                          Forward any unexposed container port to your local
+                          machine without restarting the pod.
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+                        <div className="space-y-1">
+                          <Label htmlFor="tunnelRemote">Container Port</Label>
+                          <Input
+                            id="tunnelRemote"
+                            type="number"
+                            min={1}
+                            max={65535}
+                            value={tunnelRemotePort}
+                            onChange={(e) => setTunnelRemotePort(e.target.value)}
+                            placeholder="7860"
+                            className="font-mono text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label htmlFor="tunnelLocal">
+                            Local Port (optional)
+                          </Label>
+                          <Input
+                            id="tunnelLocal"
+                            type="number"
+                            min={1}
+                            max={65535}
+                            value={tunnelLocalPort}
+                            onChange={(e) => setTunnelLocalPort(e.target.value)}
+                            placeholder={tunnelRemotePort || "7860"}
+                            className="font-mono text-xs"
+                          />
+                        </div>
+                        <div className="sm:col-span-2 flex items-center gap-2 rounded-md border border-zinc-800 bg-zinc-950/90 px-3 py-2">
+                          <code className="text-xs font-mono text-emerald-300 truncate flex-1">
+                            {sshTunnelCommand || "Enter a valid port (1–65535)"}
+                          </code>
+                          <button
+                            type="button"
+                            disabled={!sshTunnelCommand}
+                            onClick={() =>
+                              sshTunnelCommand &&
+                              copyText(sshTunnelCommand, "SSH tunnel command")
+                            }
+                            className="text-zinc-400 hover:text-white disabled:opacity-40 cursor-pointer shrink-0"
+                            title="Copy SSH tunnel command"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* LOGS TAB */}
+              {activeTab === "logs" && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="inline-flex rounded-lg border border-zinc-800 bg-zinc-950/80 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setLogsSubTab("container")}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                          logsSubTab === "container"
+                            ? "bg-zinc-800 text-white"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        Container Logs
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLogsSubTab("events")}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                          logsSubTab === "events"
+                            ? "bg-zinc-800 text-white"
+                            : "text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        <History className="h-3.5 w-3.5" />
+                        Lifecycle Events
+                      </button>
+                    </div>
+
+                    {logsSubTab === "container" ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+                          <span>Tail:</span>
+                          <select
+                            value={logTail}
+                            onChange={(e) => setLogTail(Number(e.target.value))}
+                            className="rounded-md border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs font-mono text-zinc-200 focus:outline-none focus:border-emerald-500/50"
+                          >
+                            <option value={100}>100 lines</option>
+                            <option value={200}>200 lines</option>
+                            <option value={500}>500 lines</option>
+                            <option value={1000}>1000 lines</option>
+                          </select>
+                        </div>
+
+                        <Button
+                          size="sm"
+                          variant={logFollow ? "default" : "secondary"}
+                          disabled={!isActive}
+                          onClick={() => setLogFollow((v) => !v)}
+                        >
+                          {logFollow ? (
+                            <>
+                              <Pause className="h-3.5 w-3.5" />
+                              Following
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-3.5 w-3.5" />
+                              Follow
+                            </>
+                          )}
+                        </Button>
+
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!isActive}
+                          onClick={() => setLogsNonce((n) => n + 1)}
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${logsStreaming ? "animate-spin" : ""}`}
+                          />
+                          Refresh
+                        </Button>
+
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={logLines.length === 0}
+                          onClick={() =>
+                            copyText(logLines.join("\n"), "Container logs")
+                          }
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy
+                        </Button>
+                      </div>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={eventsLoading}
+                        onClick={() => void loadPodEvents()}
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${eventsLoading ? "animate-spin" : ""}`}
+                        />
+                        Refresh Events
+                      </Button>
+                    )}
+                  </div>
+
+                  {logsSubTab === "container" ? (
+                    !isActive ? (
+                      <div className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-6 text-center space-y-2">
+                        <p className="text-xs text-zinc-400">
+                          Live container logs are only available while the pod is
+                          running or starting.
+                        </p>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setLogsSubTab("events")}
+                        >
+                          View Lifecycle Events
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {logsError && (
+                          <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                            {logsError}
+                          </div>
+                        )}
+                        <div className="relative rounded-lg border border-zinc-800 bg-zinc-950">
+                          <div className="flex items-center justify-between border-b border-zinc-800/80 px-3 py-1.5 text-[11px] font-mono text-zinc-500">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span
+                                className={`h-1.5 w-1.5 rounded-full ${
+                                  logsStreaming && logFollow
+                                    ? "bg-emerald-400 animate-pulse"
+                                    : logsStreaming
+                                      ? "bg-cyan-400 animate-pulse"
+                                      : "bg-zinc-600"
+                                }`}
+                              />
+                              {logsStreaming && logFollow
+                                ? "Streaming live stdout/stderr"
+                                : logsStreaming
+                                  ? "Loading logs..."
+                                  : `${logLines.length} lines`}
+                            </span>
+                            {logLines.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setLogLines([])}
+                                className="text-zinc-500 hover:text-zinc-300 cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                          <pre
+                            ref={logBoxRef}
+                            className="h-96 overflow-auto p-4 text-xs font-mono text-zinc-200 whitespace-pre-wrap break-all leading-relaxed"
+                          >
+                            {logLines.length > 0 ? (
+                              logLines.join("\n")
+                            ) : logsStreaming ? (
+                              <span className="text-zinc-500">
+                                Connecting to container log stream...
+                              </span>
+                            ) : (
+                              <span className="text-zinc-500">
+                                No container stdout/stderr output yet.
+                              </span>
+                            )}
+                          </pre>
+                        </div>
+                      </div>
+                    )
+                  ) : (
+                    <div className="space-y-2">
+                      {eventsError && (
+                        <div className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                          {eventsError}
+                        </div>
+                      )}
+                      {eventsLoading && podEvents.length === 0 ? (
+                        <div className="flex items-center justify-center gap-2 py-8 text-xs text-zinc-400">
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          Loading lifecycle events...
+                        </div>
+                      ) : podEvents.length === 0 ? (
+                        <p className="text-xs text-zinc-400 py-8 text-center">
+                          No lifecycle events recorded for this pod yet.
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-zinc-800/70 rounded-lg border border-zinc-800 bg-zinc-950/60">
+                          {[...podEvents].reverse().map((ev) => (
+                            <div
+                              key={ev.id}
+                              className="p-3.5 text-xs space-y-1.5"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <Badge
+                                    variant={
+                                      ev.error
+                                        ? "red"
+                                        : ev.toStatus?.toLowerCase() === "running"
+                                          ? "emerald"
+                                          : "default"
+                                    }
+                                  >
+                                    {ev.subEventType || ev.eventType}
+                                  </Badge>
+                                  {(ev.fromStatus || ev.toStatus) && (
+                                    <span className="font-mono text-zinc-300">
+                                      {ev.fromStatus || "—"} → {ev.toStatus || "—"}
+                                    </span>
+                                  )}
+                                  {ev.reason && (
+                                    <span className="text-zinc-400">
+                                      · {ev.reason}
+                                    </span>
+                                  )}
+                                </div>
+                                {ev.createdAt && (
+                                  <span className="font-mono text-[11px] text-zinc-500">
+                                    {new Date(ev.createdAt).toLocaleString()}
+                                  </span>
+                                )}
+                              </div>
+                              {ev.error && (
+                                <div className="rounded bg-red-500/10 border border-red-500/20 px-2.5 py-1.5 font-mono text-[11px] text-red-300 break-all">
+                                  {ev.error}
+                                </div>
+                              )}
+                              {ev.detail && (
+                                <div className="font-mono text-[11px] text-zinc-400 break-all">
+                                  {ev.detail}
+                                </div>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1433,7 +2139,9 @@ export default function PodDetailsPage() {
                         disabled={!isRunning || backupSubmitting}
                       >
                         <Clock className="h-3.5 w-3.5" />
-                        Add Schedule
+                        {backupConfigs.length > 0
+                          ? "Update Schedule"
+                          : "Add Schedule"}
                       </Button>
                     </form>
                   </div>
@@ -1618,6 +2326,137 @@ export default function PodDetailsPage() {
                     onClick={() => setConnectOpen(false)}
                   >
                     Close
+                  </Button>
+                </div>
+              </Card>
+            </div>
+          )}
+
+          {/* Expose / Edit Ports Modal */}
+          {editPortsOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+              <Card className="w-full max-w-lg p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-semibold text-white">
+                    Expose / Edit Ports — {pod.name}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => !portsSaving && setEditPortsOpen(false)}
+                    className="text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    Saving port changes <strong>restarts the container</strong>.
+                    Files in <code className="text-amber-100">/root</code> and
+                    attached <code className="text-amber-100">/mnt</code>{" "}
+                    volumes are preserved, but running processes will stop and
+                    external port numbers may change.
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label>Exposed Internal Ports</Label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {draftPorts.map((p) => (
+                      <span
+                        key={p}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs font-mono text-zinc-200"
+                      >
+                        :{p}
+                        {KNOWN_PORT_SERVICES[String(p)] && (
+                          <span className="text-[10px] font-sans text-zinc-400">
+                            ({KNOWN_PORT_SERVICES[String(p)]})
+                          </span>
+                        )}
+                        {p !== 22 && (
+                          <button
+                            type="button"
+                            onClick={() => removeDraftPort(p)}
+                            className="text-zinc-500 hover:text-red-400 cursor-pointer"
+                            title={`Remove port ${p}`}
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="addPortInput">Add Port(s)</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="addPortInput"
+                      value={newPortInput}
+                      onChange={(e) => setNewPortInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          addDraftPorts(newPortInput);
+                        }
+                      }}
+                      placeholder="e.g. 7860 or 3000, 8000"
+                      className="font-mono text-xs"
+                      disabled={portsSaving}
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={portsSaving || !newPortInput.trim()}
+                      onClick={() => addDraftPorts(newPortInput)}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[11px] text-zinc-500">Quick add:</span>
+                    {[3000, 7860, 8000, 8080, 8188, 8888, 11434]
+                      .filter((p) => !draftPorts.includes(p))
+                      .map((p) => (
+                        <button
+                          key={p}
+                          type="button"
+                          disabled={portsSaving}
+                          onClick={() => addDraftPorts(String(p))}
+                          className="rounded border border-zinc-800 bg-zinc-900/80 px-2 py-0.5 text-[11px] font-mono text-zinc-300 hover:border-emerald-500/40 hover:text-emerald-300 cursor-pointer"
+                        >
+                          +{p}
+                        </button>
+                      ))}
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={portsSaving}
+                    onClick={() => setEditPortsOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={portsSaving}
+                    onClick={handleSavePorts}
+                  >
+                    {portsSaving ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Restarting...
+                      </>
+                    ) : (
+                      "Save & Restart Pod"
+                    )}
                   </Button>
                 </div>
               </Card>

@@ -76,6 +76,52 @@ export function AdminSupportPanel({
   // Composer state
   const [sending, setSending] = useState(false);
   const [updatingMeta, setUpdatingMeta] = useState(false);
+  const [quotaDraft, setQuotaDraft] = useState<{
+    userId: string;
+    value: string;
+  } | null>(null);
+  const [savingQuota, setSavingQuota] = useState(false);
+
+  const activeQuotaValue = context?.profile
+    ? quotaDraft?.userId === context.profile.user_id
+      ? quotaDraft.value
+      : String(context.profile.max_concurrent_pods ?? 2)
+    : "";
+
+  async function handleSaveCustomerQuota() {
+    if (!context?.profile) return;
+    const parsed = Number(activeQuotaValue);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100) {
+      toast.error("Max pods must be a whole number between 0 and 100.");
+      return;
+    }
+    setSavingQuota(true);
+    try {
+      const res = await authFetch("/api/admin/users/quota", {
+        method: "PATCH",
+        body: JSON.stringify({
+          userId: context.profile.user_id,
+          maxConcurrentPods: parsed,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || "Failed to update quota");
+      setContext((prev) =>
+        prev && prev.profile
+          ? {
+              ...prev,
+              profile: { ...prev.profile, max_concurrent_pods: parsed },
+            }
+          : prev
+      );
+      setQuotaDraft(null);
+      toast.success(`Customer pod cap updated to ${parsed}.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update quota");
+    } finally {
+      setSavingQuota(false);
+    }
+  }
 
   const ticketsRef = useRef<SupportTicketDoc[]>([]);
   ticketsRef.current = tickets;
@@ -507,11 +553,37 @@ export function AdminSupportPanel({
                     </span>
                   </div>
                   {context?.profile && (
-                    <div className="flex items-center justify-between text-zinc-400">
+                    <div className="flex items-center justify-between gap-2 text-zinc-400">
                       <span>Max Pods</span>
-                      <span className="font-mono text-zinc-200">
-                        {context.profile.max_concurrent_pods}
-                      </span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          max={100}
+                          step={1}
+                          aria-label="Customer max concurrent pods"
+                          value={activeQuotaValue}
+                          onChange={(e) =>
+                            setQuotaDraft({
+                              userId: context.profile!.user_id,
+                              value: e.target.value,
+                            })
+                          }
+                          className="w-14 rounded border border-zinc-800 bg-zinc-900 px-1.5 py-0.5 text-right font-mono text-xs text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
+                        />
+                        {activeQuotaValue !==
+                          String(context.profile.max_concurrent_pods ?? 2) && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={savingQuota}
+                            onClick={() => void handleSaveCustomerQuota()}
+                            className="h-6 px-2 text-[10px]"
+                          >
+                            {savingQuota ? "..." : "Save"}
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

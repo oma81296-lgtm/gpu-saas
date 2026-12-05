@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { BRAND } from "@/lib/brand";
 import { LegalShell } from "@/components/legal-shell";
 
@@ -6,7 +7,8 @@ export default function RefundsPage() {
     <LegalShell title="Refund Policy">
       <p>
         {BRAND.name} operates on a transparent, prepaid per-second billing model
-        with no recurring subscriptions or hidden commitments.
+        with no recurring subscriptions or hidden commitments. Prepaid credits
+        do not expire for accounts in good standing.
       </p>
 
       <h2>1. Unused Prepaid Credit Packs</h2>
@@ -32,16 +34,31 @@ export default function RefundsPage() {
 
       <h2>4. Policy Violations</h2>
       <p>
-        Accounts terminated for violating our Acceptable Use Policy (including
-        cryptocurrency mining, fraud, or sanctions circumvention) are not
-        eligible for refunds.
+        Accounts terminated for violating our{" "}
+        <Link href="/aup" className="text-emerald-400 hover:underline">
+          Acceptable Use &amp; Export Control Policy
+        </Link>{" "}
+        (including cryptocurrency mining, fraud, or sanctions circumvention) are
+        not eligible for refunds.
       </p>
 
       <h2>5. How to Request a Refund</h2>
       <p>
-        Contact support with your Account ID (available in the header profile
-        menu) and your Creem order receipt ID. Approved refunds are processed
-        back to your original payment method via our Merchant of Record, Creem.
+        Email us at{" "}
+        <a
+          href={`mailto:${BRAND.supportEmail}`}
+          className="text-emerald-400 hover:underline"
+        >
+          {BRAND.supportEmail}
+        </a>{" "}
+        or submit a ticket via our{" "}
+        <Link href="/tickets" className="text-emerald-400 hover:underline">
+          Support Portal
+        </Link>{" "}
+        with your Account ID (available in the header profile menu) and your
+        Creem order receipt ID. Approved refunds are processed back to your
+        original payment method via our Merchant of Record,{" "}
+        <strong>Creem</strong>.
       </p>
     </LegalShell>
   );

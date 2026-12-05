@@ -28,7 +28,12 @@ export const SUPPORT_CATEGORIES: {
   {
     value: "account",
     label: "Account & Security",
-    description: "Login, MFA, API keys, or pod quota increases",
+    description: "Login, MFA, API keys, or account settings",
+  },
+  {
+    value: "quota_increase",
+    label: "Quota Increase",
+    description: "Request a higher concurrent pod limit for your account",
   },
   {
     value: "feature_request",

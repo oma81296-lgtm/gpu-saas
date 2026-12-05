@@ -2,8 +2,8 @@ import { ID, Query } from "node-appwrite";
 import { APPWRITE_CONFIG, VolumeDoc } from "../appwrite/config";
 import { createAdminAppwrite } from "../appwrite/server";
 import { getOperatorAlertSettings, sendOperatorAlert } from "../alerts";
-import { usdToMicroUsd } from "../brand";
-import { applyLedgerTransaction } from "../ledger";
+import { formatMicroUsd, usdToMicroUsd } from "../brand";
+import { applyLedgerTransaction, reconcileUserBalances } from "../ledger";
 import {
   getLiumVolumeCosts,
   getMasterAccount,
@@ -127,6 +127,34 @@ export async function runReconciliationCycle() {
     console.warn("[reconcile:volumes] skipped volume billing:", volErr);
   }
 
+  // Reconcile cached user balances against authoritative credit_ledger sums
+  let balanceDriftsCorrected = 0;
+  try {
+    const balanceRecon = await reconcileUserBalances();
+    balanceDriftsCorrected = balanceRecon.drifts.length;
+    if (balanceRecon.drifts.length > 0) {
+      const sample = balanceRecon.drifts
+        .slice(0, 5)
+        .map(
+          (d) =>
+            `${d.email || d.userId}: ${formatMicroUsd(d.previousBalanceMicroUsd, 4)} -> ${formatMicroUsd(d.ledgerSumMicroUsd, 4)}`
+        )
+        .join("; ");
+      await sendOperatorAlert({
+        severity: "warning",
+        title: "Wallet Balance Drift Reconciled",
+        message: `Corrected ${balanceRecon.drifts.length} user wallet balance(s) out of ${balanceRecon.checkedUsers} checked to match credit_ledger totals.`,
+        fields: {
+          "Users Checked": String(balanceRecon.checkedUsers),
+          "Drifts Fixed": String(balanceRecon.drifts.length),
+          Sample: sample,
+        },
+      });
+    }
+  } catch (balErr) {
+    console.warn("[reconcile:balances] skipped balance reconciliation:", balErr);
+  }
+
   return {
     runId: run.$id,
     masterBalanceUsd: master.balanceUsd,
@@ -135,5 +163,6 @@ export async function runReconciliationCycle() {
     grossMarginUsd,
     faultClosesCount,
     volumesBilledCount,
+    balanceDriftsCorrected,
   };
 }

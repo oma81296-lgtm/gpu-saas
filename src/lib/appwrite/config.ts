@@ -79,6 +79,7 @@ export interface PodDoc {
   ssh_command?: string | null;
   jupyter_url?: string | null;
   ports_json?: string | null;
+  app_auth_token?: string | null;
   started_at: string;
   last_billed_at: string;
   stopped_at?: string | null;
@@ -135,6 +136,7 @@ export interface OperatorSettingsDoc {
   alert_user_signups?: boolean | null;
   alert_pod_faults?: boolean | null;
   alert_daily_digest?: boolean | null;
+  default_max_concurrent_pods?: number | null;
 }
 
 export interface VolumeDoc {
@@ -198,6 +200,7 @@ export type SupportCategory =
   | "billing"
   | "ssh_access"
   | "account"
+  | "quota_increase"
   | "feature_request"
   | "other";
 

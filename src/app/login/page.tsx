@@ -54,13 +54,31 @@ const PLATFORM_HIGHLIGHTS = [
     icon: Terminal,
     title: "SSH, Templates & Native MCP",
     description:
-      "Launch PyTorch, vLLM, or ComfyUI in seconds—or orchestrate via MCP.",
+      "Launch PyTorch, vLLM, or Ollama in seconds—or orchestrate via MCP.",
   },
 ] as const;
 
 function BrandShowcasePanel() {
   return (
-    <aside className="relative hidden lg:flex lg:w-[54%] xl:w-[56%] flex-col justify-between overflow-hidden border-r border-zinc-800/80 bg-zinc-900/40 p-10 xl:p-14">
+    <aside className="relative hidden lg:flex lg:w-[54%] xl:w-[56%] flex-col justify-between overflow-hidden border-r border-zinc-800/80 bg-zinc-950 p-10 xl:p-14">
+      {/* Bespoke GPU Hardware Backdrop Image */}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/images/hero-gpu-bg.jpg"
+        alt=""
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-45 contrast-110 dark:opacity-65 dark:contrast-100 transition-opacity duration-500"
+      />
+      {/* Balanced Contrast Scrim */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-zinc-950/85 via-zinc-950/65 to-zinc-950/45 dark:from-zinc-950/85 dark:via-zinc-950/65 dark:to-zinc-950/40"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-zinc-950/80 via-transparent to-zinc-950/35"
+      />
+
       {/* Subtle architectural grid & ambient radial light */}
       <div
         aria-hidden="true"
@@ -158,7 +176,7 @@ function BrandShowcasePanel() {
           <div className="mt-3.5 flex items-center justify-between rounded-lg border border-zinc-800/80 bg-zinc-900/70 px-3 py-2 font-mono text-xs text-zinc-300">
             <span className="truncate">
               <span className="text-emerald-400 select-none">$ </span>
-              ssh root@pod-8f2a9c.voltgpu.io -p 22014
+              ssh root@pod-8f2a9c.voltgpu.cloud -p 22014
             </span>
             <span className="ml-2 shrink-0 rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
               ED25519
@@ -300,7 +318,7 @@ function LoginForm() {
 
           <div className="flex items-center gap-3">
             <Link
-              href="/marketplace"
+              href="/browse"
               className="hidden sm:inline-flex text-xs font-medium text-zinc-400 hover:text-white transition-colors"
             >
               Live GPUs
@@ -562,16 +580,25 @@ function LoginForm() {
         {/* Footer */}
         <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/70 pt-4 text-[11px] text-zinc-500">
           <span>© {new Date().getFullYear()} {BRAND.name}</span>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <Link href="/terms" className="hover:text-zinc-300 transition-colors">
               Terms
             </Link>
             <Link href="/privacy" className="hover:text-zinc-300 transition-colors">
               Privacy
             </Link>
+            <Link href="/refunds" className="hover:text-zinc-300 transition-colors">
+              Refunds
+            </Link>
             <Link href="/aup" className="hover:text-zinc-300 transition-colors">
               Acceptable Use
             </Link>
+            <a
+              href={`mailto:${BRAND.supportEmail}`}
+              className="hover:text-zinc-300 transition-colors"
+            >
+              {BRAND.supportEmail}
+            </a>
           </div>
         </footer>
       </main>

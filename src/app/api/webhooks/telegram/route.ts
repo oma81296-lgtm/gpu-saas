@@ -127,7 +127,7 @@ async function postStaffReplyToTicket(params: {
         severity: "success",
         target_user_id: ticket.user_id,
         action_label: "View Ticket",
-        action_url: `/support?ticket=${encodeURIComponent(ticket.$id)}`,
+        action_url: `/tickets?ticket=${encodeURIComponent(ticket.$id)}`,
         active: true,
         dismissible: true,
         expires_at: expiresAt,

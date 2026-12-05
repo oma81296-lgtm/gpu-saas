@@ -96,6 +96,20 @@ export const FALLBACK_CURATED_TEMPLATES: CuratedTemplateDoc[] = [
     enabled: true,
     sort_order: 6,
   },
+  {
+    $id: "tpl_ostris_aitoolkit",
+    slug: "ostris-aitoolkit",
+    name: "Ostris AI Toolkit (LoRA Trainer)",
+    category: "ai_app",
+    description:
+      "Web UI for training Flux, SDXL, and diffusion LoRA models on port 8675 with an auto-generated access password.",
+    lium_template_id: "custom:ostris/aitoolkit:latest",
+    docker_image: "ostris/aitoolkit:latest",
+    default_ports: "22,8675",
+    min_vram_gb: 24,
+    enabled: true,
+    sort_order: 8,
+  },
 ];
 
 export async function getPublicMarketplaceNodes(forceRefresh = false): Promise<{

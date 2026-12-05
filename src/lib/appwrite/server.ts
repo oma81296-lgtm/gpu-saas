@@ -1,6 +1,10 @@
 import { Account, Client, Databases, ID, Query, Storage, Users } from "node-appwrite";
 import { NextRequest } from "next/server";
 import { hashApiKey, isApiKeyToken } from "@/lib/api-keys";
+import {
+  DEFAULT_ADMIN_MAX_CONCURRENT_PODS,
+  getGlobalDefaultPodQuota,
+} from "@/lib/pod-quota";
 import { APPWRITE_CONFIG, ApiKeyDoc, UserProfileDoc } from "./config";
 
 export function isAppwriteServerConfigured(): boolean {
@@ -240,13 +244,17 @@ export async function ensureUserProfile(
   }
 
   const role = isAdminEmail(normalizedEmail) ? "admin" : "user";
+  const globalDefaultQuota = await getGlobalDefaultPodQuota(databases);
   const baseProfileData = {
     user_id: userId,
     email: normalizedEmail,
     name: normalizedName,
     role,
     balance_micro_usd: 0,
-    max_concurrent_pods: 2,
+    max_concurrent_pods:
+      role === "admin"
+        ? Math.max(DEFAULT_ADMIN_MAX_CONCURRENT_PODS, globalDefaultQuota)
+        : globalDefaultQuota,
     low_balance_warned_at: null,
   };
   try {

@@ -4,6 +4,10 @@ import { createAdminAppwrite } from "../appwrite/server";
 import { sendOperatorAlert } from "../alerts";
 import { applyLedgerTransaction } from "../ledger";
 import {
+  isPendingPodReservation,
+  PENDING_RESERVATION_TTL_MS,
+} from "../pod-quota";
+import {
   deleteLiumPod,
   getAccountEvents,
   listLiumPods,
@@ -55,6 +59,17 @@ export async function runPodMeteringCycle(): Promise<MeterRunSummary> {
   const podsByUser = new Map<string, PodDoc[]>();
 
   for (const pod of activePods) {
+    // Skip in-flight launch reservations; clean up stale reservations if a process crashed mid-launch
+    if (isPendingPodReservation(pod.lium_pod_id)) {
+      const startedMs = new Date(pod.started_at || pod.$createdAt).getTime();
+      if (Number.isFinite(startedMs) && now.getTime() - startedMs > PENDING_RESERVATION_TTL_MS) {
+        await databases
+          .deleteDocument(databaseId, collections.pods, pod.$id)
+          .catch(() => {});
+      }
+      continue;
+    }
+
     const live = liveMap.get(pod.lium_pod_id);
 
     // Case 1: Pod disappeared from Lium unexpectedly (possible provider fault)

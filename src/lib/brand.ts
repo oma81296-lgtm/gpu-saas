@@ -4,6 +4,8 @@ export const BRAND = {
     process.env.NEXT_PUBLIC_BRAND_TAGLINE ||
     "On-Demand Secure NVIDIA GPUs, Billed Per Second",
   appUrl: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
+  supportEmail:
+    process.env.NEXT_PUBLIC_SUPPORT_EMAIL || "support@voltgpu.cloud",
 } as const;
 
 export const MICRO_USD_PER_USD = 1_000_000;

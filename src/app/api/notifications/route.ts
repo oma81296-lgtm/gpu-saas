@@ -48,7 +48,13 @@ export async function GET(req: NextRequest) {
       return userId !== null && n.target_user_id === userId;
     });
 
-    return NextResponse.json({ notifications: visible });
+    const sanitized = visible.map((n) => {
+      const rest = { ...n };
+      delete rest.created_by;
+      return rest;
+    });
+
+    return NextResponse.json({ notifications: sanitized });
   } catch (err) {
     return handleApiError(err);
   }

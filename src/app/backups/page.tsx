@@ -295,8 +295,8 @@ export default function BackupsPage() {
             <p className="text-xs text-zinc-400">
               Restore <strong className="text-white">{restoreTarget.name}</strong>{" "}
               into a running pod, or launch a new pod with this backup in the{" "}
-              <Link href="/marketplace" className="text-emerald-400 underline">
-                Marketplace
+              <Link href="/browse" className="text-emerald-400 underline">
+                Browse GPUs
               </Link>
               .
             </p>

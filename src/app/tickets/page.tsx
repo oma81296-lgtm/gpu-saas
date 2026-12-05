@@ -24,6 +24,7 @@ import type {
   SupportPriority,
   SupportTicketDoc,
 } from "@/lib/appwrite/config";
+import { BRAND } from "@/lib/brand";
 import { getDocsHref } from "@/lib/domains";
 import {
   getCategoryLabel,
@@ -93,7 +94,7 @@ function SupportPageContent() {
   const [sendingReply, setSendingReply] = useState(false);
   const [updatingStatus, setUpdatingStatus] = useState(false);
 
-  // Support deep links like /support?ticket=<id> or /support?new=1&category=pod_issue&podId=...
+  // Support deep links like /tickets?ticket=<id> or /tickets?new=1&category=pod_issue&podId=...
   useEffect(() => {
     const ticketParam = searchParams.get("ticket");
     if (ticketParam) {
@@ -330,16 +331,31 @@ function SupportPageContent() {
   return (
     <AppShell>
       {!authLoading && !user ? (
-        <Card className="p-12 text-center space-y-3">
+        <Card className="p-12 text-center space-y-4">
           <LifeBuoy className="h-8 w-8 text-emerald-400 mx-auto" />
-          <h1 className="text-lg font-semibold text-white">Sign in to access Support</h1>
-          <p className="text-xs text-zinc-400">
-            Create and track support tickets directly from your console.
+          <h1 className="text-lg font-semibold text-white">
+            Customer Support
+          </h1>
+          <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
+            Sign in to create and track support tickets directly from your
+            console, or email our team directly at{" "}
+            <a
+              href={`mailto:${BRAND.supportEmail}`}
+              className="font-medium text-emerald-400 hover:underline"
+            >
+              {BRAND.supportEmail}
+            </a>{" "}
+            for billing, refund, or technical assistance.
           </p>
-          <div className="pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
             <Link href="/login">
               <Button size="sm">Sign in</Button>
             </Link>
+            <a href={`mailto:${BRAND.supportEmail}`}>
+              <Button variant="outline" size="sm">
+                Email {BRAND.supportEmail}
+              </Button>
+            </a>
           </div>
         </Card>
       ) : (

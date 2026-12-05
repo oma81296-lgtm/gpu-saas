@@ -4,13 +4,23 @@ import React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
-import { Button } from "@/components/ui/primitives";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { cn } from "@/lib/utils";
 
-export function LaunchGpuButton() {
+export function LaunchGpuButton({
+  className,
+  size = "sm",
+  label,
+}: {
+  className?: string;
+  size?: "sm" | "default" | "lg";
+  label?: string;
+}) {
   const router = useRouter();
   const { user, loading, mfaRequired, refreshProfile } = useAuth();
 
   const href = user ? "/console" : mfaRequired ? "/mfa-challenge" : "/register";
+  const resolvedLabel = label ?? (user ? "Open Console" : "Launch a GPU");
 
   async function handleClick(e: React.MouseEvent<HTMLAnchorElement>) {
     if (!loading) return;
@@ -26,8 +36,12 @@ export function LaunchGpuButton() {
   }
 
   return (
-    <Link href={href} onClick={handleClick}>
-      <Button size="sm">Launch a GPU</Button>
+    <Link
+      href={href}
+      onClick={handleClick}
+      className={cn(buttonVariants({ variant: "default", size }), className)}
+    >
+      {resolvedLabel}
     </Link>
   );
 }

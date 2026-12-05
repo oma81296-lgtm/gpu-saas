@@ -8,6 +8,7 @@ import {
 import { getSafeErrorMessage } from "@/lib/api-error";
 import { isApiKeyToken } from "@/lib/api-keys";
 import { BRAND } from "@/lib/brand";
+import { assertNotSanctionedCountry } from "@/lib/compliance";
 import { getRequestOrigin } from "@/lib/mcp/oauth";
 import { createVoltGpuMcpServer } from "@/lib/mcp/server";
 
@@ -83,6 +84,7 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
+    assertNotSanctionedCountry(req);
     const ctx = await authenticateMcpRequest(req);
     const server = createVoltGpuMcpServer(ctx);
     const transport = new WebStandardStreamableHTTPServerTransport({
