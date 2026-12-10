@@ -124,3 +124,45 @@ export function getMainAppHref(path = "/console"): {
     external: true,
   };
 }
+
+const MAIN_APP_PREFIXES = [
+  "/console",
+  "/browse",
+  "/marketplace",
+  "/pods",
+  "/volumes",
+  "/backups",
+  "/api-keys",
+  "/ssh-keys",
+  "/usage",
+  "/tickets",
+  "/account",
+  "/login",
+  "/register",
+  "/forgot-password",
+  "/reset-password",
+  "/verify-email",
+  "/mfa-challenge",
+  "/auth",
+  "/oauth",
+];
+
+const MAIN_APP_EXACT_PATHS = new Set([
+  "/billing",
+  "/terms",
+  "/refunds",
+  "/privacy",
+  "/aup",
+]);
+
+/**
+ * Returns true if the given pathname belongs to the main app rather than the
+ * docs portal (used by subdomain middleware and docs MDX link resolution).
+ */
+export function isMainAppPath(pathname: string): boolean {
+  const cleanPath = pathname.split(/[?#]/)[0] || "/";
+  if (MAIN_APP_EXACT_PATHS.has(cleanPath)) return true;
+  return MAIN_APP_PREFIXES.some(
+    (prefix) => cleanPath === prefix || cleanPath.startsWith(`${prefix}/`)
+  );
+}

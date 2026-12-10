@@ -13,7 +13,7 @@ import {
 
 const createRuleSchema = z
   .object({
-    scope: z.enum(["global", "gpu_model"]),
+    scope: z.enum(["global", "gpu_model", "storage"]),
     gpuModel: z.string().trim().max(128).nullable().optional(),
     markupPercent: z.number().finite().min(0).max(500),
     minReliabilityScore: z.number().finite().min(0).max(100).default(90),
@@ -40,9 +40,10 @@ const updateRuleSchema = z.object({
 });
 
 function sortPricingRulesForDisplay(rules: PricingRuleDoc[]): PricingRuleDoc[] {
+  const scopeRank = (s: PricingRuleDoc["scope"]) =>
+    s === "global" ? 0 : s === "storage" ? 1 : 2;
   return [...rules].sort((a, b) => {
-    // Global default rules always first
-    if (a.scope !== b.scope) return a.scope === "global" ? -1 : 1;
+    if (a.scope !== b.scope) return scopeRank(a.scope) - scopeRank(b.scope);
     // Enabled rules before disabled rules
     const aEnabled = a.enabled !== false;
     const bEnabled = b.enabled !== false;
@@ -105,6 +106,17 @@ export async function POST(req: NextRequest) {
           {
             error:
               "A Global Default rule already exists. Edit the existing Global Default rule instead.",
+          },
+          { status: 409 }
+        );
+      }
+    } else if (body.scope === "storage") {
+      const existingStorage = existingRules.find((r) => r.scope === "storage");
+      if (existingStorage) {
+        return NextResponse.json(
+          {
+            error:
+              "A Storage & Volumes rule already exists. Edit the existing Storage rule instead.",
           },
           { status: 409 }
         );
@@ -174,7 +186,7 @@ export async function PATCH(req: NextRequest) {
       }
       if (target.scope !== "gpu_model") {
         return NextResponse.json(
-          { error: "Cannot set gpuModel on a Global Default rule." },
+          { error: "Cannot set gpuModel on a Global or Storage pricing rule." },
           { status: 400 }
         );
       }

@@ -1,7 +1,8 @@
 {
   "title": "Core Platform",
   "pages": [
-    "marketplace-and-templates",
+    "inventory-and-templates",
+    "high-tier-gpu-access",
     "pods",
     "storage-and-backups",
     "ssh-and-console"

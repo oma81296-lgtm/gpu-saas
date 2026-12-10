@@ -167,15 +167,29 @@ async function ensureCollection(
             Boolean(attr.array)
           );
         case "enum":
-          return databases.createEnumAttribute(
-            DATABASE_ID,
-            id,
-            attr.key,
-            attr.elements,
-            Boolean(attr.required),
-            attr.default ?? undefined,
-            Boolean(attr.array)
-          );
+          try {
+            return await databases.createEnumAttribute(
+              DATABASE_ID,
+              id,
+              attr.key,
+              attr.elements,
+              Boolean(attr.required),
+              attr.default ?? undefined,
+              Boolean(attr.array)
+            );
+          } catch (enumErr) {
+            if (enumErr?.code === 409) {
+              return databases.updateEnumAttribute(
+                DATABASE_ID,
+                id,
+                attr.key,
+                attr.elements,
+                Boolean(attr.required),
+                attr.default ?? null
+              );
+            }
+            throw enumErr;
+          }
         default:
           throw new Error(`Unsupported attr type: ${attr.type}`);
       }
@@ -226,6 +240,7 @@ async function main() {
       { key: "balance_micro_usd", type: "integer", required: false, default: 0 },
       { key: "max_concurrent_pods", type: "integer", required: false, default: 2 },
       { key: "low_balance_warned_at", type: "datetime", required: false },
+      { key: "volume_negative_warned_at", type: "datetime", required: false },
       { key: "compliance_accepted_at", type: "datetime", required: false },
     ],
     [{ key: "idx_user_id", type: IndexType.Unique, attributes: ["user_id"] }]
@@ -409,7 +424,7 @@ async function main() {
     "pricing_rules",
     "Pricing Rules",
     [
-      { key: "scope", type: "enum", elements: ["global", "gpu_model"], required: true },
+      { key: "scope", type: "enum", elements: ["global", "gpu_model", "storage"], required: true },
       { key: "gpu_model", type: "string", size: 128, required: false },
       { key: "markup_percent", type: "float", required: true },
       { key: "min_reliability_score", type: "float", required: false, default: 90 },
@@ -518,6 +533,43 @@ async function main() {
     ],
     [
       { key: "idx_ticket_id", type: IndexType.Key, attributes: ["ticket_id"] },
+    ]
+  );
+
+  // 15. gpu_access_requests
+  await ensureCollection(
+    "gpu_access_requests",
+    "GPU Access Requests",
+    [
+      { key: "user_id", type: "string", size: 64, required: true },
+      { key: "user_email", type: "string", size: 255, required: false },
+      { key: "user_name", type: "string", size: 255, required: false },
+      { key: "executor_id", type: "string", size: 128, required: false },
+      { key: "node_location", type: "string", size: 128, required: false },
+      { key: "gpu_model", type: "string", size: 128, required: true },
+      { key: "gpu_count", type: "integer", required: true, min: 1, max: 64 },
+      { key: "organization", type: "string", size: 255, required: false },
+      { key: "use_case", type: "string", size: 2000, required: true },
+      { key: "estimated_duration", type: "string", size: 128, required: true },
+      { key: "estimated_budget_usd", type: "string", size: 128, required: false },
+      { key: "status", type: "string", size: 32, required: true },
+      { key: "admin_note", type: "string", size: 1000, required: false },
+      { key: "reviewed_by", type: "string", size: 128, required: false },
+      { key: "reviewed_at", type: "string", size: 64, required: false },
+    ],
+    [
+      { key: "idx_user_id", type: IndexType.Key, attributes: ["user_id"] },
+      { key: "idx_status", type: IndexType.Key, attributes: ["status"] },
+      {
+        key: "idx_user_model",
+        type: IndexType.Key,
+        attributes: ["user_id", "gpu_model"],
+      },
+      {
+        key: "idx_user_executor",
+        type: IndexType.Key,
+        attributes: ["user_id", "executor_id"],
+      },
     ]
   );
 

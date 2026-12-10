@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowUpRight, Mail, ShieldCheck } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 import { getDocsHref } from "@/lib/domains";
+import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { BrandLogo } from "@/components/brand-logo";
 import { cn } from "@/lib/utils";
 
@@ -81,7 +82,9 @@ export function SiteFooter({ className }: SiteFooterProps) {
               <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
               <span>
                 Payments &amp; global tax compliance powered by{" "}
-                <strong className="font-medium text-zinc-200">Creem</strong>{" "}
+                <strong className="font-medium text-zinc-200">
+                  {getActivePaymentProviderInfo().name}
+                </strong>{" "}
                 (Merchant of Record)
               </span>
             </div>

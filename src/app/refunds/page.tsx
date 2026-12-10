@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { BRAND } from "@/lib/brand";
+import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { LegalShell } from "@/components/legal-shell";
 
 export default function RefundsPage() {
+  const mor = getActivePaymentProviderInfo();
   return (
     <LegalShell title="Refund Policy">
       <p>
@@ -55,10 +57,10 @@ export default function RefundsPage() {
         <Link href="/tickets" className="text-emerald-400 hover:underline">
           Support Portal
         </Link>{" "}
-        with your Account ID (available in the header profile menu) and your
-        Creem order receipt ID. Approved refunds are processed back to your
+        with your Account ID (available in the header profile menu) and your{" "}
+        {mor.name} order receipt ID. Approved refunds are processed back to your
         original payment method via our Merchant of Record,{" "}
-        <strong>Creem</strong>.
+        <strong>{mor.name}</strong>.
       </p>
     </LegalShell>
   );

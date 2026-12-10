@@ -3,7 +3,13 @@ import { Query } from "node-appwrite";
 import { APPWRITE_CONFIG, CreditLedgerDoc } from "@/lib/appwrite/config";
 import { createAdminAppwrite, requireAuth } from "@/lib/appwrite/server";
 import { handleApiError } from "@/lib/api-error";
-import { CREDIT_PACKS, microUsdToUsd } from "@/lib/brand";
+import {
+  TOPUP_DEFAULT_USD,
+  TOPUP_MAX_USD,
+  TOPUP_MIN_USD,
+  TOPUP_PRESETS,
+  microUsdToUsd,
+} from "@/lib/brand";
 import { checkRateLimit, createRateLimitResponse } from "@/lib/rate-limit";
 
 const VALID_LEDGER_TYPES = new Set<CreditLedgerDoc["type"]>([
@@ -174,7 +180,12 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       balanceMicroUsd: ctx.profile.balance_micro_usd,
-      packs: CREDIT_PACKS,
+      presets: TOPUP_PRESETS,
+      topupLimits: {
+        minUsd: TOPUP_MIN_USD,
+        maxUsd: TOPUP_MAX_USD,
+        defaultUsd: TOPUP_DEFAULT_USD,
+      },
       ledger: pageItems,
       pagination: {
         limit,

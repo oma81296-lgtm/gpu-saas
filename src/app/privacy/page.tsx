@@ -1,7 +1,9 @@
 import { BRAND } from "@/lib/brand";
+import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { LegalShell } from "@/components/legal-shell";
 
 export default function PrivacyPage() {
+  const mor = getActivePaymentProviderInfo();
   return (
     <LegalShell title="Privacy Policy">
       <p>
@@ -30,8 +32,8 @@ export default function PrivacyPage() {
       <h2>2. Payment Information</h2>
       <p>
         All card and payment details are processed directly by our Merchant of
-        Record, <strong>Creem</strong>. {BRAND.name} never collects, touches, or
-        stores raw credit card numbers or CVVs on our servers.
+        Record, <strong>{mor.name}</strong>. {BRAND.name} never collects,
+        touches, or stores raw credit card numbers or CVVs on our servers.
       </p>
 
       <h2>3. Infrastructure Sub-Processors</h2>
@@ -45,7 +47,7 @@ export default function PrivacyPage() {
       <p>
         You may delete SSH keys, volumes, and backups at any time from the
         Console. Financial ledger records and tax invoices issued through our
-        Merchant of Record (Creem) are retained as required for tax and
+        Merchant of Record ({mor.name}) are retained as required for tax and
         accounting compliance.
       </p>
 

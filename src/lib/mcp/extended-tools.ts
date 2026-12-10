@@ -12,8 +12,14 @@ import {
   createAdminAppwrite,
 } from "@/lib/appwrite/server";
 import { getSafeErrorMessage } from "@/lib/api-error";
-import { BRAND, CREDIT_PACKS, microUsdToUsd, usdToMicroUsd } from "@/lib/brand";
-import { createCreemCheckout } from "@/lib/creem";
+import {
+  BRAND,
+  TOPUP_MAX_USD,
+  TOPUP_MIN_USD,
+  microUsdToUsd,
+  usdToMicroUsd,
+} from "@/lib/brand";
+import { createPaymentCheckout } from "@/lib/payments";
 import { decodeGpuId } from "@/lib/gpu-id";
 import { resolveMaxConcurrentPods } from "@/lib/pod-quota";
 import {
@@ -313,27 +319,27 @@ export function registerExtendedMcpTools(
   // 12. create_topup_link
   server.tool(
     "create_topup_link",
-    `Generate a secure checkout link to top up prepaid ${BRAND.name} GPU credits ($10, $25, $50, or $100).`,
+    `Generate a secure hosted checkout link to top up prepaid ${BRAND.name} GPU credits ($${TOPUP_MIN_USD} to $${TOPUP_MAX_USD}, whole USD amounts).`,
     {
-      pack_id: z
-        .enum(["pack_10", "pack_25", "pack_50", "pack_100"])
+      amount_usd: z
+        .number()
+        .int()
+        .min(TOPUP_MIN_USD)
+        .max(TOPUP_MAX_USD)
         .describe(
-          "Credit pack: 'pack_10' ($10), 'pack_25' ($25), 'pack_50' ($50), or 'pack_100' ($100)"
+          `Whole USD amount to top up ($${TOPUP_MIN_USD} to $${TOPUP_MAX_USD}, e.g. 25 for $25)`
         ),
     },
     async (args) => {
       try {
-        const pack = CREDIT_PACKS.find((p) => p.id === args.pack_id);
-        const session = await createCreemCheckout({
-          packId: args.pack_id,
+        const session = await createPaymentCheckout({
+          amountUsd: args.amount_usd,
           userId: ctx.userId,
           email: ctx.email,
-          mode: "hosted",
         });
         return jsonText({
-          packId: args.pack_id,
-          amountUsd: pack?.usd ?? null,
-          label: pack?.label ?? args.pack_id,
+          provider: session.provider,
+          amountUsd: session.amountUsd,
           checkoutUrl: session.checkoutUrl,
           note: "Present checkoutUrl to the user so they can complete payment in their browser. Credits are added automatically after checkout.",
         });
@@ -348,9 +354,16 @@ export function registerExtendedMcpTools(
   // 13. reboot_pod
   server.tool(
     "reboot_pod",
-    "Reboot a running GPU pod without terminating it or losing its IP/configuration.",
+    "Reboot a running GPU pod without terminating it or losing its IP/configuration. Optionally attach an active persistent volume (only if the pod has no volume yet).",
     {
       pod_id: z.string().min(1).describe("The podId to reboot"),
+      volume_id: z
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Optional persistent volumeId from list_volumes / create_volume to attach during reboot (mounts at /mnt)"
+        ),
     },
     async (args) => {
       try {
@@ -361,11 +374,33 @@ export function registerExtendedMcpTools(
             `Cannot reboot pod '${pod.name}' because its status is '${pod.status}'.`
           );
         }
-        await rebootLiumPod(pod.lium_pod_id);
+        let liumVolumeId: string | undefined;
+        if (args.volume_id) {
+          const { databases } = createAdminAppwrite();
+          const vol = (await databases.getDocument(
+            APPWRITE_CONFIG.databaseId,
+            APPWRITE_CONFIG.collections.volumes,
+            args.volume_id
+          )) as unknown as VolumeDoc;
+          if (
+            (vol.user_id !== ctx.userId && ctx.profile.role !== "admin") ||
+            vol.status !== "active"
+          ) {
+            return errorResult(
+              "Selected persistent volume is invalid or unavailable."
+            );
+          }
+          liumVolumeId = vol.lium_volume_id;
+        }
+        await rebootLiumPod(
+          pod.lium_pod_id,
+          liumVolumeId ? { volumeId: liumVolumeId } : undefined
+        );
         return jsonText({
           rebooted: true,
           podId: pod.$id,
           podName: pod.name,
+          attachedVolumeId: args.volume_id || null,
           note: "Reboot initiated. Wait 15-30 seconds before running exec_in_pod or connecting.",
         });
       } catch (err) {
@@ -536,12 +571,29 @@ export function registerExtendedMcpTools(
           );
         }
 
+        const { databases } = createAdminAppwrite();
+        if (ctx.profile.role !== "admin") {
+          const topupsRes = await databases.listDocuments(
+            APPWRITE_CONFIG.databaseId,
+            APPWRITE_CONFIG.collections.creditLedger,
+            [
+              Query.equal("user_id", ctx.userId),
+              Query.equal("type", "topup"),
+              Query.limit(1),
+            ]
+          );
+          if (topupsRes.documents.length === 0) {
+            return errorResult(
+              "Creating a persistent volume requires at least one completed credit top-up (promotional or admin credits alone do not qualify). Use create_topup_link to add credits."
+            );
+          }
+        }
+
         const liumVol = await createLiumVolume({
           name: `${ctx.userId.slice(0, 8)}-${args.name}`,
           description: args.description || `VoltGPU volume for ${ctx.userId}`,
         });
 
-        const { databases } = createAdminAppwrite();
         const saved = (await databases.createDocument(
           APPWRITE_CONFIG.databaseId,
           APPWRITE_CONFIG.collections.volumes,

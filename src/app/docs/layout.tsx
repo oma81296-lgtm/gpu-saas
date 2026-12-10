@@ -10,8 +10,6 @@ import { source } from "@/lib/source";
 export default function DocsRootLayout({ children }: { children: ReactNode }) {
   const docsHomeUrl = getDocsHost() ? "/" : "/docs";
   const consoleHref = getMainAppHref("/console").href;
-  const browseHref = getMainAppHref("/browse").href;
-  const apiKeysHref = getMainAppHref("/api-keys").href;
 
   return (
     <RootProvider theme={{ enabled: false }}>
@@ -25,7 +23,11 @@ export default function DocsRootLayout({ children }: { children: ReactNode }) {
           className: "md:bg-fd-card md:border-e",
         }}
         themeSwitch={{
-          component: <ThemeToggle />,
+          component: (
+            <div className="flex items-center lg:ms-3">
+              <ThemeToggle />
+            </div>
+          ),
         }}
         nav={{
           mode: "top",
@@ -47,14 +49,6 @@ export default function DocsRootLayout({ children }: { children: ReactNode }) {
           {
             text: "Console",
             url: consoleHref,
-          },
-          {
-            text: "Live GPUs",
-            url: browseHref,
-          },
-          {
-            text: "API Keys",
-            url: apiKeysHref,
           },
         ]}
       >

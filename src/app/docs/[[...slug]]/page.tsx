@@ -5,9 +5,11 @@ import {
   DocsPage,
   DocsTitle,
 } from "fumadocs-ui/layouts/notebook/page";
+import type { ComponentProps } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { BRAND } from "@/lib/brand";
+import { getDocsHost, getMainAppHref, isMainAppPath } from "@/lib/domains";
 import { source } from "@/lib/source";
 import { getMDXComponents } from "@/mdx-components";
 
@@ -19,6 +21,15 @@ export default async function Page(props: {
   if (!page) notFound();
 
   const MDXContent = page.data.body;
+  const RelativeLink = createRelativeLink(source, page);
+  const hasDocsHost = Boolean(getDocsHost());
+
+  function DocsLink({ href, ...rest }: ComponentProps<"a">) {
+    if (hasDocsHost && typeof href === "string" && href.startsWith("/") && isMainAppPath(href)) {
+      return <a href={getMainAppHref(href).href} {...rest} />;
+    }
+    return <RelativeLink href={href} {...rest} />;
+  }
 
   return (
     <DocsPage toc={page.data.toc} full={page.data.full} className="*:max-w-none">
@@ -27,7 +38,7 @@ export default async function Page(props: {
       <DocsBody>
         <MDXContent
           components={getMDXComponents({
-            a: createRelativeLink(source, page),
+            a: DocsLink,
           })}
         />
       </DocsBody>

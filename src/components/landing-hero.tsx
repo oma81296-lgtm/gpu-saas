@@ -8,6 +8,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button-variants";
+import { CUSTOM_DOCKER_ENABLED } from "@/lib/features";
 import { cn } from "@/lib/utils";
 
 const TRUST_SIGNALS = [
@@ -101,9 +102,12 @@ export function LandingHero() {
             {/* Value Proposition */}
             <p className="max-w-xl text-base leading-relaxed text-zinc-300 sm:text-lg">
               Spin up isolated H100, H200, B200, and RTX 4090/5090 full-host
-              pods with PyTorch, JupyterLab, vLLM, and Ollama—or your own Docker
-              image—backed by persistent volumes, native MCP &amp; REST APIs,
-              and strict prepaid credit controls.
+              pods with PyTorch, JupyterLab, vLLM,{" "}
+              {CUSTOM_DOCKER_ENABLED
+                ? "and Ollama—or your own Docker image—"
+                : "CUDA, and Ollama—"}
+              backed by persistent volumes, native MCP &amp; REST APIs, and
+              strict prepaid credit controls.
             </p>
 
             {/* Primary CTAs */}

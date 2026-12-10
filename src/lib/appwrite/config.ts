@@ -21,6 +21,7 @@ export const APPWRITE_CONFIG = {
     apiKeys: "api_keys",
     supportTickets: "support_tickets",
     supportMessages: "support_messages",
+    gpuAccessRequests: "gpu_access_requests",
   },
   buckets: {
     supportAttachments: "support_attachments",
@@ -37,6 +38,7 @@ export interface UserProfileDoc {
   balance_micro_usd: number;
   max_concurrent_pods: number;
   low_balance_warned_at?: string | null;
+  volume_negative_warned_at?: string | null;
   compliance_accepted_at?: string | null;
 }
 
@@ -89,7 +91,7 @@ export interface PodDoc {
 
 export interface PricingRuleDoc {
   $id: string;
-  scope: "global" | "gpu_model";
+  scope: "global" | "gpu_model" | "storage";
   gpu_model?: string | null;
   markup_percent: number;
   min_reliability_score: number;
@@ -248,4 +250,27 @@ export interface SupportMessageDoc {
   body: string;
   is_internal_note: boolean;
   attachments_json?: string | null;
+}
+
+export type GpuAccessRequestStatus = "pending" | "approved" | "rejected";
+
+export interface GpuAccessRequestDoc {
+  $id: string;
+  $createdAt: string;
+  $updatedAt: string;
+  user_id: string;
+  user_email?: string | null;
+  user_name?: string | null;
+  executor_id?: string | null;
+  node_location?: string | null;
+  gpu_model: string;
+  gpu_count: number;
+  organization?: string | null;
+  use_case: string;
+  estimated_duration: string;
+  estimated_budget_usd?: string | null;
+  status: GpuAccessRequestStatus;
+  admin_note?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
 }

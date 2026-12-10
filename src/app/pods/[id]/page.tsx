@@ -258,6 +258,21 @@ export default function PodDetailsPage() {
 
   // Ports edit & SSH tunnel state
   const [editPortsOpen, setEditPortsOpen] = useState(false);
+
+  // Attach persistent volume (via reboot) modal state
+  const [attachVolOpen, setAttachVolOpen] = useState(false);
+  const [availableVolumes, setAvailableVolumes] = useState<
+    Array<{
+      $id: string;
+      name: string;
+      description?: string | null;
+      current_size_gb: number;
+      attachedPodName?: string | null;
+    }>
+  >([]);
+  const [volumesLoading, setVolumesLoading] = useState(false);
+  const [selectedVolumeId, setSelectedVolumeId] = useState("");
+  const [attachingVolume, setAttachingVolume] = useState(false);
   const [draftPorts, setDraftPorts] = useState<number[]>([22]);
   const [newPortInput, setNewPortInput] = useState("");
   const [portsSaving, setPortsSaving] = useState(false);
@@ -543,6 +558,61 @@ export default function PodDetailsPage() {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Reboot failed");
     } finally {
+      setActionBusy(null);
+    }
+  }
+
+  async function openAttachVolumeModal() {
+    setAttachVolOpen(true);
+    setVolumesLoading(true);
+    try {
+      const res = await authFetch("/api/volumes");
+      const data = (await res.json()) as {
+        volumes?: Array<{
+          $id: string;
+          name: string;
+          description?: string | null;
+          current_size_gb: number;
+          attachedPodName?: string | null;
+        }>;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Failed to load volumes");
+      const list = data.volumes || [];
+      setAvailableVolumes(list);
+      setSelectedVolumeId((prev) =>
+        list.some((v) => v.$id === prev) ? prev : list[0]?.$id || ""
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to load volumes");
+    } finally {
+      setVolumesLoading(false);
+    }
+  }
+
+  async function handleAttachVolume() {
+    if (!pod || !selectedVolumeId) return;
+    setAttachingVolume(true);
+    setActionBusy("attach-volume");
+    try {
+      const res = await authFetch(`/api/pods/${pod.$id}/reboot`, {
+        method: "POST",
+        body: JSON.stringify({ volumeId: selectedVolumeId }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error || "Failed to attach volume");
+      const chosen = availableVolumes.find((v) => v.$id === selectedVolumeId);
+      toast.success(
+        `Attaching "${chosen?.name || "volume"}" and rebooting ${pod.name}`
+      );
+      setAttachVolOpen(false);
+      setTimeout(() => void loadPod(true), 8000);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to attach volume"
+      );
+    } finally {
+      setAttachingVolume(false);
       setActionBusy(null);
     }
   }
@@ -947,6 +1017,23 @@ export default function PodDetailsPage() {
                   {resetRequestId ? "Resetting GPU..." : "Reset GPU"}
                 </Button>
               )}
+              {isRunning &&
+                !liveMeta?.attachedVolumeName &&
+                !liveMeta?.attachedVolumePath && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={actionBusy !== null}
+                    onClick={() => void openAttachVolumeModal()}
+                  >
+                    {actionBusy === "attach-volume" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <HardDrive className="h-3.5 w-3.5" />
+                    )}
+                    Attach Volume
+                  </Button>
+                )}
               {isRunning && (
                 <Button
                   size="sm"
@@ -2462,6 +2549,129 @@ export default function PodDetailsPage() {
               </Card>
             </div>
           )}
+          {/* Attach Persistent Volume Modal */}
+          {attachVolOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+              <Card className="w-full max-w-lg p-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <HardDrive className="h-4 w-4 text-emerald-400" />
+                    <h2 className="text-base font-semibold text-white">
+                      Attach Volume — {pod.name}
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => !attachingVolume && setAttachVolOpen(false)}
+                    className="text-zinc-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p>
+                      Attaching a volume <strong>reboots the pod</strong> and
+                      mounts it at <code className="text-amber-100">/mnt</code>.
+                      Files in{" "}
+                      <code className="text-amber-100">
+                        {liveMeta?.localVolumePath || "/root"}
+                      </code>{" "}
+                      are preserved, but running processes and other container
+                      files will be lost.
+                    </p>
+                    <p className="text-amber-200/90">
+                      Once attached, a volume cannot be swapped or detached
+                      without terminating the pod.
+                    </p>
+                  </div>
+                </div>
+
+                {volumesLoading ? (
+                  <div className="space-y-2 py-2">
+                    <Skeleton className="h-9 w-full bg-zinc-800/80" />
+                    <Skeleton className="h-4 w-48 bg-zinc-800/80" />
+                  </div>
+                ) : availableVolumes.length === 0 ? (
+                  <div className="rounded-lg border border-zinc-800 bg-zinc-950/60 p-4 text-center space-y-2.5">
+                    <p className="text-xs text-zinc-400">
+                      You don&apos;t have any active persistent volumes yet.
+                    </p>
+                    <Link href="/volumes">
+                      <Button size="sm" variant="secondary">
+                        <Plus className="h-3.5 w-3.5" />
+                        Create Volume
+                      </Button>
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <Label htmlFor="attachVolumeSelect">
+                      Select Persistent Volume
+                    </Label>
+                    <select
+                      id="attachVolumeSelect"
+                      value={selectedVolumeId}
+                      onChange={(e) => setSelectedVolumeId(e.target.value)}
+                      disabled={attachingVolume}
+                      className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 focus:border-emerald-500/60 focus:outline-none"
+                    >
+                      {availableVolumes.map((v) => (
+                        <option key={v.$id} value={v.$id}>
+                          {v.name} ({v.current_size_gb.toFixed(2)} GB)
+                          {v.attachedPodName
+                            ? ` — shared with ${v.attachedPodName}`
+                            : ""}
+                        </option>
+                      ))}
+                    </select>
+                    {(() => {
+                      const chosen = availableVolumes.find(
+                        (v) => v.$id === selectedVolumeId
+                      );
+                      return chosen?.description ? (
+                        <p className="text-xs text-zinc-400">
+                          {chosen.description}
+                        </p>
+                      ) : null;
+                    })()}
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={attachingVolume}
+                    onClick={() => setAttachVolOpen(false)}
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={
+                      attachingVolume ||
+                      volumesLoading ||
+                      !selectedVolumeId
+                    }
+                    onClick={() => void handleAttachVolume()}
+                  >
+                    {attachingVolume ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Attaching & Rebooting...
+                      </>
+                    ) : (
+                      "Attach & Reboot Pod"
+                    )}
+                  </Button>
+                </div>
+              </Card>
+            </div>
+          )}
+
           {/* Shadcn Confirmation AlertDialog */}
           <AlertDialog
             open={Boolean(confirmAction)}

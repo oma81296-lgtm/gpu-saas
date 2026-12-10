@@ -3,7 +3,10 @@ import { Query } from "node-appwrite";
 import { APPWRITE_CONFIG, PodDoc } from "@/lib/appwrite/config";
 import { createAdminAppwrite, requireAuth } from "@/lib/appwrite/server";
 import { handleApiError } from "@/lib/api-error";
+import { getUserGpuAccessSummary } from "@/lib/gpu-access-server";
 import { resolveMaxConcurrentPods } from "@/lib/pod-quota";
+
+export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
@@ -17,6 +20,8 @@ export async function GET(req: NextRequest) {
       mfaFactors,
       unreadSupportRes,
       adminUnreadSupportRes,
+      gpuAccessSummary,
+      adminPendingGpuReqRes,
     ] = await Promise.all([
       databases.listDocuments(
         APPWRITE_CONFIG.databaseId,
@@ -49,6 +54,16 @@ export async function GET(req: NextRequest) {
               APPWRITE_CONFIG.databaseId,
               APPWRITE_CONFIG.collections.supportTickets,
               [Query.equal("unread_by_admin", true), Query.limit(1)]
+            )
+            .catch(() => ({ total: 0 }))
+        : Promise.resolve({ total: 0 }),
+      getUserGpuAccessSummary(databases, ctx.userId),
+      ctx.profile.role === "admin"
+        ? databases
+            .listDocuments(
+              APPWRITE_CONFIG.databaseId,
+              APPWRITE_CONFIG.collections.gpuAccessRequests,
+              [Query.equal("status", "pending"), Query.limit(1)]
             )
             .catch(() => ({ total: 0 }))
         : Promise.resolve({ total: 0 }),
@@ -88,6 +103,9 @@ export async function GET(req: NextRequest) {
         burnRateHrMicroUsd,
         unreadSupportCount: unreadSupportRes.total || 0,
         adminUnreadSupportCount: adminUnreadSupportRes.total || 0,
+        approvedGpuNodeIds: gpuAccessSummary.approvedNodeIds,
+        pendingGpuRequestNodeIds: gpuAccessSummary.pendingNodeIds,
+        adminPendingGpuRequestsCount: adminPendingGpuReqRes.total || 0,
         auth: {
           hasPassword,
           emailVerified: Boolean(appwriteUser?.emailVerification),

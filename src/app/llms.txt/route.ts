@@ -1,11 +1,15 @@
 import { BRAND } from "@/lib/brand";
+import { getDocsHost, isLocalHost } from "@/lib/domains";
 import { source } from "@/lib/source";
 
 export const revalidate = false;
 
 export async function GET() {
   const pages = source.getPages();
-  const baseUrl = BRAND.appUrl.replace(/\/$/, "");
+  const docsHost = getDocsHost();
+  const baseUrl = docsHost
+    ? `${isLocalHost(docsHost) ? "http:" : "https:"}//${docsHost}`
+    : BRAND.appUrl.replace(/\/$/, "");
 
   const lines = [
     `# ${BRAND.name} Documentation`,

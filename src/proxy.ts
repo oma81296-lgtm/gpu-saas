@@ -4,6 +4,7 @@ import {
   getDocsHost,
   getMainHost,
   isLocalHost,
+  isMainAppPath,
   stripPort,
 } from "@/lib/domains";
 
@@ -28,35 +29,9 @@ const ADMIN_ALLOWED_PREFIXES = [
  */
 const DOCS_PASSTHROUGH_PREFIXES = [
   "/api/search",
+  "/api/gpus",
   "/llms.txt",
   "/llms-full.txt",
-];
-
-/**
- * Main-app routes that should redirect back to the main domain if visited
- * on the docs subdomain.
- */
-const MAIN_APP_PREFIXES = [
-  "/console",
-  "/browse",
-  "/marketplace",
-  "/pods",
-  "/volumes",
-  "/backups",
-  "/api-keys",
-  "/ssh-keys",
-  "/usage",
-  "/billing",
-  "/tickets",
-  "/account",
-  "/login",
-  "/register",
-  "/forgot-password",
-  "/reset-password",
-  "/verify-email",
-  "/mfa-challenge",
-  "/auth",
-  "/oauth",
 ];
 
 function matchesPrefix(pathname: string, prefixes: string[]): boolean {
@@ -168,7 +143,7 @@ export function proxy(request: NextRequest) {
     if (
       mainHost &&
       stripPort(mainHost) !== bareDocsHost &&
-      matchesPrefix(pathname, MAIN_APP_PREFIXES)
+      isMainAppPath(pathname)
     ) {
       return NextResponse.redirect(buildTargetUrl(request, mainHost, pathname));
     }

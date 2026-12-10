@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
-    "@creem_io/embed": "^0.3.4",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/mdx": "^2.0.14",
     "appwrite": "^29.3.1",
@@ -36,6 +35,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@kelviq/cli": "^0.5.0",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",

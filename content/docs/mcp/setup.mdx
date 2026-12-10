@@ -50,3 +50,8 @@ curl https://<your-voltgpu-domain>/api/mcp
 ```
 
 It returns the server name, protocol, transport mode, and the full list of 19 available MCP tools.
+
+## Security & Account Protection
+
+- **API Key Hygiene**: VoltGPU stores only a SHA-256 hash of each `vgpu_live_` key and shows the full secret once. Never commit keys to source control—revoke leaked keys immediately in [API Keys](/api-keys).
+- **Two-Factor Authentication (MFA)**: Enable TOTP-based two-factor authentication in [Account & Security](/account) to protect console logins and OAuth approvals.

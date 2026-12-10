@@ -1,53 +1,44 @@
 ---
-title: MCP Tool Reference
-description: Complete reference of all 19 tools exposed by the VoltGPU Remote MCP Server.
+title: What Your AI Agent Can Do
+description: Examples of what Claude, Cursor, Antigravity, and other connected AI agents can automate on VoltGPU.
 ---
 
-The VoltGPU MCP server exposes **19 tools** covering GPU discovery, pricing quotes, pod lifecycle, zero-terminal remote execution, billing top-ups, persistent volumes, and backups.
+Once connected to the VoltGPU MCP server, your AI assistant automatically discovers all available capabilities—you never need to memorize commands, tool names, or parameters. Just describe what you want in plain English.
 
-## Account & Billing
+## GPU Discovery & Cost Checks
 
-| Tool | Description | Key Parameters |
-| :--- | :--- | :--- |
-| `get_balance` | Check credit balance, active pod count, hourly burn rate, and estimated runway. | *(none)* |
-| `create_topup_link` | Generate a checkout URL to add prepaid credits (`$10`–`$100`). | `pack_id` (`pack_10`, `pack_25`, `pack_50`, `pack_100`) |
+Ask your agent to inspect live Secure-tier inventory, compare pricing, and verify your budget before launching anything:
 
-## GPU Discovery & Pricing
+- *"Check my VoltGPU credit balance and current hourly spend."*
+- *"Show me the cheapest available H100 and RTX 4090 nodes right now."*
+- *"Compare average hourly prices for A100 vs. L40S GPUs."*
+- *"Estimate the cost and credit runway for renting a 1x H100 before deploying."*
 
-| Tool | Description | Key Parameters |
-| :--- | :--- | :--- |
-| `list_gpus` | Search live Secure-tier NVIDIA GPUs and obtain opaque `gpuId` values for deployment. | `gpu_model`, `min_vram_gb`, `max_price_per_hr`, `gpu_count`, `limit` |
-| `get_gpu_prices` | Aggregated min, average, and max `$/hr` per GPU grouped by model. | `gpu_model` *(optional)* |
-| `quote_rent` | Preview hourly cost, 30-min launch buffer, credit runway, and quota before deploying. | `gpu_id`, `gpu_count` *(optional)* |
-| `list_templates` | List curated 1-click AI templates (`pytorch-cuda13`, `vllm-openai`, `comfyui`, `ollama`, etc.). | *(none)* |
+## Launching & Operating Pods
 
-## Pod Lifecycle & Remote Execution
+Your agent can deploy curated AI and ML templates, wait for the pod to boot, and run training or inference commands inside it without you opening a terminal:
 
-| Tool | Description | Key Parameters |
-| :--- | :--- | :--- |
-| `deploy_pod` | Rent and launch a GPU pod (billing starts per second immediately). | `gpu_id`, `pod_name`, `template_slug` or `custom_docker_image`, `gpu_count`, `enable_jupyter`, `custom_ports`, `env_vars`, `startup_commands`, `volume_id`, `backup_id` |
-| `list_pods` | List your GPU pods with synced live status, Jupyter URLs, ports, and SSH details. | `active_only` *(boolean, default `false`)* |
-| `get_pod` | Get live status, Jupyter URL, mapped ports, SSH command, and billed spend for one pod. | `pod_id` |
-| `exec_in_pod` | Execute a shell command inside a running pod (e.g., `nvidia-smi`, `git clone`, `pip install`). | `pod_id`, `command`, `timeout_sec` (`1`–`120`, default `30`) |
-| `get_pod_utilization` | Inspect live GPU utilization and VRAM telemetry for a running pod. | `pod_id` |
-| `reboot_pod` | Reboot a running pod without terminating it or changing its IP/configuration. | `pod_id` |
-| `reset_pod_gpu` | Reset GPU(s) on a running pod to recover from CUDA hangs or OOM states. | `pod_id`, `gpu_indices` *(optional)* |
-| `prepare_stop` | Dry-run preview of elapsed unbilled time and projected total spend before stopping. | `pod_id` |
-| `stop_pod` | Terminate a running pod and immediately stop per-second billing. | `pod_id` |
+- *"Launch a PyTorch 2.12 pod on the cheapest 24 GB+ GPU and send me the JupyterLab link."*
+- *"Deploy a vLLM server on an H100, verify `nvidia-smi`, and check that port 8000 is healthy."*
+- *"Clone my GitHub repo onto my running pod, install `requirements.txt`, and start training in the background."*
+- *"Check live GPU utilization and VRAM usage on my active pod."*
+- *"Reset the GPU on my pod—PyTorch hit an OOM hang."*
+- *"Reboot my pod without losing its IP or port mappings."*
 
-## Storage & Backups
+## Storage, Backups & Clean Shutdown
 
-| Tool | Description | Key Parameters |
-| :--- | :--- | :--- |
-| `list_volumes` | List active persistent volumes, sizes, and attached pod names. | *(none)* |
-| `create_volume` | Create a persistent volume that survives pod termination. | `name`, `description` *(optional)* |
-| `list_backups` | List pod backup snapshots and their completion status. | *(none)* |
-| `create_backup` | Trigger an immediate snapshot of a running pod's files (recommended before `stop_pod`). | `pod_id`, `name` *(optional)*, `description` *(optional)* |
+Keep model weights safe and avoid paying for idle hardware:
 
-## Typical Agent Workflow
+- *"Create a persistent volume named `models-cache` and attach it to a new ComfyUI pod."*
+- *"Back up my running pod's `/root` directory and let me know when the snapshot finishes."*
+- *"Show me how much my pod has spent so far, then stop it so billing halts."*
 
-1. Call `get_balance` and `list_gpus` (e.g. `gpu_model: "H100"`).
-2. Call `quote_rent` with the chosen `gpuId` to confirm cost and runway.
-3. Call `deploy_pod` with `template_slug: "pytorch-cuda13"` (or `vllm-openai`).
-4. Poll `get_pod` after 15–30 seconds until `status` is `running`, then use `exec_in_pod` to run workloads.
-5. Optionally call `create_backup`, then `prepare_stop` and `stop_pod` when finished.
+## Adding Credits
+
+If your balance is too low for a deployment, your agent can generate a secure hosted checkout link for any whole-dollar amount from **$5 to $1,000**:
+
+- *"Create a $25 VoltGPU credit top-up link so I can launch an H100."*
+
+<Callout type="info">
+  Your AI agent never handles payment details directly—top-up links open VoltGPU's hosted checkout in your browser, and credits are applied automatically once you complete payment.
+</Callout>

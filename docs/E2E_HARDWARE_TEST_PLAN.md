@@ -1,6 +1,6 @@
 # VoltGPU — End-to-End Real Hardware Test Plan
 
-A step-by-step verification runbook for testing **VoltGPU** end-to-end against live **Lium.io GPU hardware**, **SSH/JupyterLab**, **Creem payments/webhooks**, **Appwrite DB & Functions**, and **Remote MCP (OAuth 2.1 + API Key)**.
+A step-by-step verification runbook for testing **VoltGPU** end-to-end against live **Lium.io GPU hardware**, **SSH/JupyterLab**, **Kelviq payments/webhooks**, **Appwrite DB & Functions**, and **Remote MCP (OAuth 2.1 + API Key)**.
 
 The phases are ordered to **minimize GPU spend** by reusing a single low-cost Secure-tier GPU pod across Phases 2–4 before testing multi-pod storage/backup persistence, billing cutoffs, and MCP automation.
 
@@ -10,12 +10,12 @@ The phases are ordered to **minimize GPU spend** by reusing a single low-cost Se
 
 Before renting any real GPU, confirm the following are in place:
 
-- [ ] **App URL reachable publicly** (required for Creem webhooks & Appwrite Functions): `NEXT_PUBLIC_APP_URL` points to your deployed URL or active HTTPS tunnel (e.g. Cloudflare Tunnel / ngrok).
+- [ ] **App URL reachable publicly** (required for Kelviq webhooks & Appwrite Functions): `NEXT_PUBLIC_APP_URL` points to your deployed URL or active HTTPS tunnel (e.g. Cloudflare Tunnel / ngrok).
 - [ ] **Lium master account funded:** `LIUM_API_KEY` (scoped: `read`, `rent`, `manage`) is set and the master Lium account has sufficient balance (recommend ≥ \$20 for a full test pass).
 - [ ] **Appwrite initialized:** `npm run setup:appwrite` has been run; all collections exist (`user_profiles`, `ssh_keys`, `pods`, `credit_ledger`, `pricing_rules`, `curated_templates`, `volumes`, `backups`, `reconciliation_runs`, `notifications`, `api_keys`).
 - [ ] **Cron functions deployed or callable locally:** `INTERNAL_CRON_SECRET` is set and both `/api/internal/meter` and `/api/internal/reconcile` are reachable.
 - [ ] **Platform SSH keypair configured:** Both `PLATFORM_SSH_PUBLIC_KEY` and `PLATFORM_SSH_PRIVATE_KEY` (base64-encoded PKCS8 PEM Ed25519) are set in `.env.local` / production env.
-- [ ] **Creem configured:** `CREEM_API_KEY`, `CREEM_WEBHOOK_SECRET`, `CREEM_API_BASE_URL` (`https://test-api.creem.io` for test mode), and `CREEM_PRODUCT_10/25/50/100` are set; webhook endpoint `<APP_URL>/api/webhooks/creem` is registered in Creem dashboard for `checkout.completed` / `order.paid`.
+- [ ] **Kelviq configured:** `KELVIQ_ENV` (`sandbox` for testing), `KELVIQ_SERVER_API_KEY`, `KELVIQ_WEBHOOK_SECRET`, and `KELVIQ_PLAN_CREDITS` (`prepaid-credits`) are set; webhook endpoint `<APP_URL>/api/webhooks/kelviq` is registered in Kelviq dashboard for `checkout.completed`, `refund.created`, and `refund.updated`.
 - [ ] **Test accounts ready:**
   - **User A (standard user):** Fresh account with `\$0.00` balance.
   - **Admin user:** Email listed in `ADMIN_EMAILS`, verified able to open `/admin`.
@@ -23,19 +23,19 @@ Before renting any real GPU, confirm the following are in place:
 
 ---
 
-## Phase 1 — Auth, Compliance, SSH Keys & Creem Payments
+## Phase 1 — Auth, Compliance, SSH Keys & Kelviq Payments
 
 ### 1.1 Auth & Profile Bootstrap
 - [ ] Sign up / sign in as **User A** (email/password or OAuth).
 - [ ] Confirm `user_profiles` document is auto-created with `balance_micro_usd: 0`, `role: "user"`, `max_concurrent_pods: 2`.
 - [ ] Add your local SSH public key on `/ssh-keys` and verify SHA256 fingerprint renders.
 
-### 1.2 Creem Checkout & Webhook Settlement
-- [ ] Go to `/billing` and purchase `pack_10` (\$10) in Creem test mode *(manual browser checkout)*.
+### 1.2 Kelviq Checkout & Webhook Settlement
+- [ ] Go to `/billing` and purchase a prepaid credit top-up (e.g., \$10) in Kelviq sandbox mode *(manual browser checkout)*.
 - [x] **Verify webhook delivery:**
-  - `POST /api/webhooks/creem` returns `200 { received: true, duplicate: false }`.
-  - `creem-signature` HMAC-SHA256 verification succeeds (and invalid signature returns `401`).
-  - `event.object.metadata` contains `user_id` and `credits_micro_usd` as strings.
+  - `POST /api/webhooks/kelviq` returns `200 { received: true, duplicate: false }`.
+  - `webhook-signature` (`v1,<hex>`) HMAC-SHA256 verification succeeds (and invalid signature returns `401`).
+  - `data.object.metadata` contains `user_id` and `amount_usd` as strings.
 - [x] **Verify idempotency:** Replay the exact same webhook delivery → returned `200 { received: true, duplicate: true }` with **no** second balance increase.
 - [ ] **Verify UI redirect:** Confirm landing back on `/billing?status=success&pack=pack_10` displays updated balance and a `topup` row in Credit Ledger *(manual browser check)*.
 
@@ -232,7 +232,7 @@ Use this checklist whenever a UI or user-flow problem appears during hardware te
 | Exposed app port (ComfyUI/vLLM/Ollama) missing or unclickable | `src/app/pods/page.tsx` (`parseMappedPorts`), `src/components/deploy-drawer.tsx` | Raw `ports_json` value saved in Appwrite `pods` collection |
 | `exec_in_pod` fails with SSH auth or connection refused | `src/lib/pod-exec.ts`, `src/app/api/pods/[id]/exec/route.ts` | Exact `ssh_connect_cmd` vs `starting_ssh_connect_cmd` string |
 | Confusing or upstream-leaking error toast | `src/lib/api-error.ts` (`sanitizeUpstreamMessage`) | Screenshot of toast + server console `[upstream:error]` log |
-| Balance / ledger doesn't update after Creem checkout | `src/app/billing/page.tsx`, `src/app/api/webhooks/creem/route.ts` | Webhook HTTP status, `creem-signature` result, and timing delay |
+| Balance / ledger doesn't update after Kelviq checkout | `src/app/billing/page.tsx`, `src/app/api/billing/verify/route.ts`, `src/app/api/webhooks/kelviq/route.ts` | Webhook HTTP status, `webhook-signature` result, and `GET /checkout/sessions/{id}/` status |
 | Backup stuck in `in_progress` or duplicated | `src/app/api/pods/[id]/backup/route.ts`, `src/app/api/backups/route.ts` | Raw JSON response from `POST /pods/{id}/backup` and `GET /backup-logs/` |
 | Volume mount path unclear or size stays `0.00 GB` | `src/app/volumes/page.tsx`, `src/app/api/volumes/route.ts` | Output of `df -h` inside pod + raw `GET /volumes` response |
 | Slow/janky loading, layout overflow, or stale KPI cards | `src/app/console/page.tsx`, `src/app/marketplace/page.tsx`, `src/components/deploy-drawer.tsx` | Viewport width, page URL, and exact reproduction step |

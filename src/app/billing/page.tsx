@@ -3,12 +3,16 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { CreditCard, Download, Loader2, ShieldCheck, Wallet } from "lucide-react";
+import { Download, ExternalLink, Loader2, Plus, Receipt, Wallet } from "lucide-react";
 import type { CreditLedgerDoc } from "@/lib/appwrite/config";
-import { CREDIT_PACKS, formatMicroUsd } from "@/lib/brand";
+import { formatMicroUsd } from "@/lib/brand";
+import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
-import { useTopUp } from "@/components/topup-provider";
+import {
+  consumeLastCheckoutSession,
+  useTopUp,
+} from "@/components/topup-provider";
 import { Badge, Button, Card } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/skeleton";
 
@@ -38,12 +42,7 @@ interface BillingResponse {
 
 export default function BillingPage() {
   const { user, loading: authLoading, authFetch, refreshProfile } = useAuth();
-  const {
-    startOverlayCheckout,
-    verifyCheckout,
-    checkingOutPackId,
-    verifyingCheckoutId,
-  } = useTopUp();
+  const { openTopUpModal, verifyCheckout, verifyingCheckoutId } = useTopUp();
   const [balanceMicro, setBalanceMicro] = useState<number | null>(null);
   const [ledger, setLedger] = useState<CreditLedgerDoc[]>([]);
   const [filterType, setFilterType] = useState<LedgerFilterType>("all");
@@ -53,6 +52,7 @@ export default function BillingPage() {
   const [ledgerLoading, setLedgerLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
+  const [openingPortal, setOpeningPortal] = useState(false);
 
   const loadBilling = useCallback(
     async (opts?: {
@@ -119,6 +119,25 @@ export default function BillingPage() {
     [filterType]
   );
 
+  const handleOpenPortal = useCallback(async () => {
+    if (!user || openingPortal) return;
+    setOpeningPortal(true);
+    try {
+      const res = await authFetch("/api/billing/portal", { method: "POST" });
+      const data = (await res.json()) as { portalUrl?: string; error?: string };
+      if (!res.ok || !data.portalUrl) {
+        throw new Error(data.error || "Could not open invoices portal");
+      }
+      window.open(data.portalUrl, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Could not open invoices portal"
+      );
+    } finally {
+      setOpeningPortal(false);
+    }
+  }, [user, openingPortal, authFetch]);
+
   const handleExportCsv = useCallback(async () => {
     if (!user || exportingCsv) return;
     setExportingCsv(true);
@@ -179,7 +198,7 @@ export default function BillingPage() {
     };
   }, [authLoading, user, filterType, authFetch]);
 
-  // Refresh balance & ledger immediately when an in-app overlay top-up completes
+  // Refresh balance & ledger immediately when a verified checkout updates billing
   useEffect(() => {
     const onBillingUpdated = () => {
       void loadBilling({ type: filterType, cursor: null, append: false });
@@ -189,7 +208,7 @@ export default function BillingPage() {
       window.removeEventListener("voltgpu:billing-updated", onBillingUpdated);
   }, [loadBilling, filterType]);
 
-  // Handle legacy/hosted checkout redirect (?status=success&checkout_id=...&signature=...)
+  // Handle hosted checkout return (?status=success&provider=kelviq&amount=...)
   useEffect(() => {
     if (authLoading || !user || typeof window === "undefined") return;
     const rawSearch = window.location.search;
@@ -197,21 +216,30 @@ export default function BillingPage() {
     const status = params.get("status");
     const checkoutId = params.get("checkout_id");
 
+    if (status === "cancelled" || status === "canceled") {
+      consumeLastCheckoutSession();
+      window.history.replaceState({}, "", "/billing");
+      toast.info("Checkout was canceled. No charges were made.");
+      return;
+    }
+
     if (status !== "success" && !checkoutId) return;
 
     window.history.replaceState({}, "", "/billing");
 
     if (checkoutId) {
-      void verifyCheckout(checkoutId, {
-        redirectQuery: rawSearch,
-        onSuccess: () => {
-          void loadBilling();
-        },
-      });
+      consumeLastCheckoutSession();
+      void verifyCheckout(checkoutId);
       return;
     }
 
-    // Fallback polling when redirected without checkout_id
+    const lastSession = consumeLastCheckoutSession();
+    if (lastSession?.checkoutId) {
+      void verifyCheckout(lastSession.checkoutId);
+      return;
+    }
+
+    // Fallback: refresh balance while webhook completes
     toast.success("Payment received! Updating your wallet balance...");
     let attempts = 0;
     const interval = setInterval(async () => {
@@ -229,20 +257,43 @@ export default function BillingPage() {
   return (
     <AppShell>
       <div className="space-y-8">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
-            Billing &amp; Credits
-          </h1>
-          <p className="text-sm text-zinc-400 mt-1">
-            Prepaid GPU wallet metered per second. Instant in-app checkout powered
-            by Creem Merchant of Record.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              Billing &amp; Credits
+            </h1>
+            <p className="text-sm text-zinc-400 mt-1">
+              Prepaid GPU wallet metered per second.
+            </p>
+          </div>
+          {user && (
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={openingPortal}
+                onClick={() => void handleOpenPortal()}
+              >
+                {openingPortal ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Receipt className="h-4 w-4" />
+                )}
+                View Invoices
+                <ExternalLink className="h-3.5 w-3.5 opacity-70" />
+              </Button>
+              <Button size="sm" onClick={() => openTopUpModal()}>
+                <Plus className="h-4 w-4" />
+                Top Up Balance
+              </Button>
+            </div>
+          )}
         </div>
 
         {!authLoading && !user ? (
           <Card className="p-10 text-center space-y-3">
             <p className="text-sm text-zinc-400">
-              Sign in to view your wallet balance and purchase credit packs.
+              Sign in to view your wallet balance and top up prepaid credits.
             </p>
             <Link href="/login">
               <Button size="sm">Sign in</Button>
@@ -254,7 +305,9 @@ export default function BillingPage() {
               <div className="flex items-center gap-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
                 <Loader2 className="h-4 w-4 animate-spin text-emerald-400 shrink-0" />
                 <span>
-                  Verifying your payment with Creem and crediting your wallet...
+                  Verifying your payment with{" "}
+                  {getActivePaymentProviderInfo().name} and crediting your
+                  wallet...
                 </span>
               </div>
             )}
@@ -267,7 +320,7 @@ export default function BillingPage() {
                 </div>
                 <div>
                   <div className="text-xs uppercase tracking-wider text-zinc-400">
-                    Available Balance
+                    Credit Balance
                   </div>
                   {authLoading ? (
                     <Skeleton className="h-9 w-32 mt-1 bg-zinc-800/80" />
@@ -283,81 +336,6 @@ export default function BillingPage() {
                 <div>Auto-warning: &lt;15 min left • Auto-stop: $0.00</div>
               </div>
             </Card>
-
-            {/* Credit Packs */}
-            <section className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-semibold text-white flex items-center gap-2">
-                  <CreditCard className="h-4 w-4 text-emerald-400" />
-                  Top Up Prepaid Credits
-                </h2>
-                <span className="inline-flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-                  Secure in-app overlay • Tax calculated by Creem at checkout •{" "}
-                  <Link href="/terms" className="text-zinc-300 hover:underline">
-                    Terms
-                  </Link>
-                  {" · "}
-                  <Link href="/refunds" className="text-zinc-300 hover:underline">
-                    Refund Policy
-                  </Link>
-                </span>
-              </div>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {CREDIT_PACKS.map((pack) => {
-                  const isCheckingOut = checkingOutPackId === pack.id;
-                  return (
-                    <Card
-                      key={pack.id}
-                      className={`p-5 flex flex-col justify-between ${
-                        "popular" in pack && pack.popular
-                          ? "border-emerald-500/50 bg-emerald-500/5"
-                          : ""
-                      }`}
-                    >
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="font-semibold text-white">
-                            {pack.label}
-                          </span>
-                          {"popular" in pack && pack.popular && (
-                            <Badge variant="emerald">Popular</Badge>
-                          )}
-                        </div>
-                        <div className="text-2xl font-mono font-bold text-emerald-400">
-                          ${pack.usd}
-                        </div>
-                        <p className="text-xs text-zinc-400">{pack.description}</p>
-                      </div>
-                      <Button
-                        className="w-full mt-4"
-                        size="sm"
-                        disabled={checkingOutPackId !== null}
-                        onClick={() =>
-                          void startOverlayCheckout(pack.id, {
-                            onSuccess: () => {
-                              void loadBilling();
-                            },
-                          })
-                        }
-                      >
-                        {isCheckingOut ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            Opening Checkout...
-                          </>
-                        ) : (
-                          <>
-                            <CreditCard className="h-3.5 w-3.5" />
-                            Buy Credits
-                          </>
-                        )}
-                      </Button>
-                    </Card>
-                  );
-                })}
-              </div>
-            </section>
 
             {/* Ledger History */}
             <section className="space-y-3">

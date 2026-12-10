@@ -9,8 +9,6 @@
     "---Billing & Usage---",
     "billing",
     "---AI Agents & MCP---",
-    "mcp",
-    "---REST API & Security---",
-    "api"
+    "mcp"
   ]
 }

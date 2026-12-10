@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import {
@@ -46,6 +47,9 @@ export interface SessionUser {
   burnRateHrMicroUsd: number;
   unreadSupportCount?: number;
   adminUnreadSupportCount?: number;
+  approvedGpuNodeIds?: string[];
+  pendingGpuRequestNodeIds?: string[];
+  adminPendingGpuRequestsCount?: number;
   auth?: UserAuthInfo;
 }
 
@@ -65,6 +69,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<SessionUser | null>(null);
   const [mfaRequired, setMfaRequired] = useState(false);
   const [loading, setLoading] = useState(true);
+  const inFlightRefreshRef = useRef<Promise<AuthRefreshResult> | null>(null);
   const configured = isAppwriteClientConfigured();
 
   const authFetch = useCallback(async (input: string, init?: RequestInit) => {
@@ -86,62 +91,73 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const refreshProfile = useCallback(async (): Promise<AuthRefreshResult> => {
-    if (!configured) {
-      setUser(null);
-      setMfaRequired(false);
-      setLoading(false);
-      return "unauthenticated";
+  const refreshProfile = useCallback((): Promise<AuthRefreshResult> => {
+    if (inFlightRefreshRef.current) {
+      return inFlightRefreshRef.current;
     }
-    try {
-      const account = getBrowserAccount();
-      // Enforce 3-day max session lifetime based on session age (without rejecting
-      // brand-new sessions if Appwrite's project-level session TTL exceeds 3 days)
-      const MAX_SESSION_MS = 3 * 24 * 60 * 60 * 1000;
-      const session = await account.getSession("current");
-      const createdAtMs = new Date(session.$createdAt).getTime();
-      const nowMs = Date.now();
-      if (Number.isFinite(createdAtMs) && nowMs - createdAtMs > MAX_SESSION_MS) {
-        await account.deleteSession("current");
+
+    const promise = (async (): Promise<AuthRefreshResult> => {
+      if (!configured) {
         setUser(null);
         setMfaRequired(false);
+        setLoading(false);
         return "unauthenticated";
       }
-
       try {
-        await account.get();
+        const account = getBrowserAccount();
+        // Enforce 3-day max session lifetime based on session age (without rejecting
+        // brand-new sessions if Appwrite's project-level session TTL exceeds 3 days)
+        const MAX_SESSION_MS = 3 * 24 * 60 * 60 * 1000;
+        const session = await account.getSession("current");
+        const createdAtMs = new Date(session.$createdAt).getTime();
+        const nowMs = Date.now();
+        if (Number.isFinite(createdAtMs) && nowMs - createdAtMs > MAX_SESSION_MS) {
+          await account.deleteSession("current");
+          setUser(null);
+          setMfaRequired(false);
+          return "unauthenticated";
+        }
+
+        try {
+          await account.get();
+        } catch (err) {
+          if (isMfaRequiredError(err)) {
+            setUser(null);
+            setMfaRequired(true);
+            return "mfa_required";
+          }
+          throw err;
+        }
+
+        const res = await authFetch("/api/me");
+        if (res.ok) {
+          const data = (await res.json()) as { user: SessionUser };
+          setUser(data.user);
+          setMfaRequired(false);
+          return "authenticated";
+        } else {
+          setUser(null);
+          setMfaRequired(false);
+          return "unauthenticated";
+        }
       } catch (err) {
         if (isMfaRequiredError(err)) {
           setUser(null);
           setMfaRequired(true);
           return "mfa_required";
         }
-        throw err;
-      }
-
-      const res = await authFetch("/api/me");
-      if (res.ok) {
-        const data = (await res.json()) as { user: SessionUser };
-        setUser(data.user);
-        setMfaRequired(false);
-        return "authenticated";
-      } else {
         setUser(null);
         setMfaRequired(false);
         return "unauthenticated";
+      } finally {
+        setLoading(false);
       }
-    } catch (err) {
-      if (isMfaRequiredError(err)) {
-        setUser(null);
-        setMfaRequired(true);
-        return "mfa_required";
-      }
-      setUser(null);
-      setMfaRequired(false);
-      return "unauthenticated";
-    } finally {
-      setLoading(false);
-    }
+    })().finally(() => {
+      inFlightRefreshRef.current = null;
+    });
+
+    inFlightRefreshRef.current = promise;
+    return promise;
   }, [authFetch, configured]);
 
   useEffect(() => {

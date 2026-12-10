@@ -33,6 +33,13 @@ export async function PATCH(
       throw new AuthError("Forbidden", 403);
     }
 
+    if (doc.revoked) {
+      return NextResponse.json(
+        { error: "Cannot update a revoked API key" },
+        { status: 400 }
+      );
+    }
+
     const updated = (await databases.updateDocument(
       APPWRITE_CONFIG.databaseId,
       APPWRITE_CONFIG.collections.apiKeys,
@@ -63,6 +70,10 @@ export async function DELETE(
 
     if (doc.user_id !== ctx.userId) {
       throw new AuthError("Forbidden", 403);
+    }
+
+    if (doc.revoked) {
+      return NextResponse.json({ revoked: true });
     }
 
     await databases.updateDocument(

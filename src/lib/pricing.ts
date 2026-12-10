@@ -34,8 +34,22 @@ export function getGlobalMarkupPercent(rules: PricingRuleDoc[]): number {
     : DEFAULT_MARKUP_PERCENT;
 }
 
+export function getStorageMarkupPercent(rules: PricingRuleDoc[]): number {
+  const ordered = sortRulesMostRecentFirst(
+    rules.filter((r) => r.enabled !== false)
+  );
+  const storageRule = ordered.find((r) => r.scope === "storage");
+  if (
+    typeof storageRule?.markup_percent === "number" &&
+    Number.isFinite(storageRule.markup_percent)
+  ) {
+    return storageRule.markup_percent;
+  }
+  return getGlobalMarkupPercent(rules);
+}
+
 export function computeStorageMonthlyRateUsd(rules: PricingRuleDoc[]): number {
-  const markupPercent = getGlobalMarkupPercent(rules);
+  const markupPercent = getStorageMarkupPercent(rules);
   return Number(
     (WHOLESALE_STORAGE_GB_HR_USD * 730 * (1 + markupPercent / 100)).toFixed(4)
   );

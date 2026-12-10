@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
-import { HardDrive, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, HardDrive, History, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { VolumeDoc } from "@/lib/appwrite/config";
 import { formatMicroUsd } from "@/lib/brand";
 import { AppShell } from "@/components/app-shell";
@@ -16,6 +16,16 @@ interface VolumeWithLive extends VolumeDoc {
   fileCount: number | null;
 }
 
+interface VolumeCostHistoryRow {
+  date: string;
+  volumeId: string;
+  volumeName: string;
+  volumeStatus: "active" | "deleted";
+  storageUsd: number;
+  egressUsd: number;
+  totalUsd: number;
+}
+
 export default function VolumesPage() {
   const { user, loading: authLoading, authFetch } = useAuth();
   const [volumes, setVolumes] = useState<VolumeWithLive[]>([]);
@@ -25,6 +35,12 @@ export default function VolumesPage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [creating, setCreating] = useState(false);
+
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [costRows, setCostRows] = useState<VolumeCostHistoryRow[]>([]);
+  const [highEgressWarning, setHighEgressWarning] = useState(false);
+  const [maxDailyEgressUsd, setMaxDailyEgressUsd] = useState(0);
 
   const loadVolumes = useCallback(async () => {
     if (!user) return;
@@ -46,10 +62,37 @@ export default function VolumesPage() {
     }
   }, [user, authFetch]);
 
+  const loadCostHistory = useCallback(async () => {
+    if (!user) return;
+    setHistoryLoading(true);
+    try {
+      const res = await authFetch("/api/volumes/costs?days=30");
+      const data = (await res.json()) as {
+        rows?: VolumeCostHistoryRow[];
+        highEgressWarning?: boolean;
+        maxDailyEgressUsd?: number;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(data.error || "Failed to load cost history");
+      setCostRows(data.rows || []);
+      setHighEgressWarning(Boolean(data.highEgressWarning));
+      setMaxDailyEgressUsd(Number(data.maxDailyEgressUsd || 0));
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to load cost history"
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [user, authFetch]);
+
   useEffect(() => {
-    if (!authLoading && user) void loadVolumes();
+    if (!authLoading && user) {
+      void loadVolumes();
+      void loadCostHistory();
+    }
     if (!authLoading && !user) setLoading(false);
-  }, [authLoading, user, loadVolumes]);
+  }, [authLoading, user, loadVolumes, loadCostHistory]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -59,8 +102,13 @@ export default function VolumesPage() {
         method: "POST",
         body: JSON.stringify({ name, description: description || undefined }),
       });
-      const data = (await res.json()) as { error?: string };
-      if (!res.ok) throw new Error(data.error || "Failed to create volume");
+      const data = (await res.json()) as { error?: string; details?: string[] };
+      if (!res.ok) {
+        const msg = data.details?.length
+          ? `${data.error || "Validation failed"}: ${data.details.join("; ")}`
+          : data.error || "Failed to create volume";
+        throw new Error(msg);
+      }
       toast.success(`Persistent volume "${name}" created!`);
       setName("");
       setDescription("");
@@ -102,21 +150,39 @@ export default function VolumesPage() {
               Persistent Volumes
             </h1>
             <p className="text-sm text-zinc-400 mt-1">
-              Elastic network storage that survives pod termination. Pay only for what you store
+              Object-backed storage mounted at <code className="text-zinc-300">/mnt</code> that survives pod termination. Billed continuously while stored
               {retailPerGbMonthUsd !== null
-                ? ` (~$${retailPerGbMonthUsd.toFixed(4)} / GB-month + egress).`
-                : "."}
+                ? ` (~$${retailPerGbMonthUsd.toFixed(4)} / GB-month + read egress; writes are free).`
+                : " (storage + read egress; writes are free)."}
             </p>
           </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void loadVolumes()}
-            disabled={loading || !user}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Sync Sizes
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                const next = !showHistory;
+                setShowHistory(next);
+                if (next) void loadCostHistory();
+              }}
+              disabled={!user}
+            >
+              <History className="h-3.5 w-3.5" />
+              {showHistory ? "Hide Cost History" : "Cost History (30d)"}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                void loadVolumes();
+                if (showHistory) void loadCostHistory();
+              }}
+              disabled={loading || !user}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              Sync Sizes
+            </Button>
+          </div>
         </div>
 
         {!authLoading && !user ? (
@@ -130,6 +196,20 @@ export default function VolumesPage() {
           </Card>
         ) : (
           <>
+            {highEgressWarning && (
+              <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                <p>
+                  <strong className="text-amber-100">High daily egress detected</strong> (up to{" "}
+                  <span className="font-mono font-semibold">
+                    ${maxDailyEgressUsd.toFixed(2)}/day
+                  </span>{" "}
+                  in the last 30 days). Every read from <code className="text-amber-100">/mnt</code> incurs egress—copy frequently read datasets or weights to{" "}
+                  <code className="text-amber-100">/root</code> or <code className="text-amber-100">/tmp</code> during training.
+                </p>
+              </div>
+            )}
+
             <Card className="p-5">
               <form
                 onSubmit={handleCreate}
@@ -140,6 +220,10 @@ export default function VolumesPage() {
                   <Input
                     id="volName"
                     required
+                    minLength={2}
+                    maxLength={64}
+                    pattern="[a-zA-Z0-9._-]+"
+                    title="2–64 characters: letters, numbers, dots, underscores, or hyphens (no spaces)"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="datasets-v1"
@@ -149,9 +233,10 @@ export default function VolumesPage() {
                   <Label htmlFor="volDesc">Description (optional)</Label>
                   <Input
                     id="volDesc"
+                    maxLength={300}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Checkpoints & HF model weights"
+                    placeholder="Checkpoints and HF model weights"
                   />
                 </div>
                 <Button type="submit" size="default" disabled={creating}>
@@ -259,6 +344,77 @@ export default function VolumesPage() {
                   </Card>
                 ))}
               </div>
+            )}
+
+            {showHistory && (
+              <Card className="p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-white">
+                      Volume Cost History (Last 30 Days)
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Daily storage and read egress per volume (including deleted volumes). Exact daily egress settles ~2 days later.
+                    </p>
+                  </div>
+                </div>
+                {historyLoading ? (
+                  <div className="space-y-2">
+                    <Skeleton className="h-8 w-full bg-zinc-800/80" />
+                    <Skeleton className="h-8 w-full bg-zinc-800/80" />
+                  </div>
+                ) : costRows.length === 0 ? (
+                  <p className="text-xs text-zinc-500 py-4 text-center">
+                    No volume cost history recorded in the last 30 days.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-zinc-800 text-zinc-400">
+                          <th className="py-2 pr-4 font-medium">Date</th>
+                          <th className="py-2 pr-4 font-medium">Volume</th>
+                          <th className="py-2 pr-4 font-medium text-right">Storage</th>
+                          <th className="py-2 pr-4 font-medium text-right">Egress</th>
+                          <th className="py-2 font-medium text-right">Total</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-800/70">
+                        {costRows.map((row, idx) => (
+                          <tr key={`${row.volumeId}-${row.date}-${idx}`}>
+                            <td className="py-2 pr-4 font-mono text-zinc-300">
+                              {row.date}
+                            </td>
+                            <td className="py-2 pr-4 text-zinc-200">
+                              {row.volumeName}
+                              {row.volumeStatus === "deleted" && (
+                                <span className="ml-1.5 text-[10px] text-zinc-500">
+                                  (deleted)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 pr-4 font-mono text-right text-zinc-300">
+                              ${row.storageUsd.toFixed(4)}
+                            </td>
+                            <td
+                              className={`py-2 pr-4 font-mono text-right ${
+                                row.egressUsd >= 10
+                                  ? "text-amber-400 font-semibold"
+                                  : "text-zinc-300"
+                              }`}
+                            >
+                              ${row.egressUsd.toFixed(4)}
+                            </td>
+                            <td className="py-2 font-mono text-right text-emerald-400">
+                              ${row.totalUsd.toFixed(4)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
             )}
           </>
         )}

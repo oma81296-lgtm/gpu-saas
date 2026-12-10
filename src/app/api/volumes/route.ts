@@ -103,6 +103,27 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (ctx.profile.role !== "admin") {
+      const topupsRes = await databases.listDocuments(
+        databaseId,
+        collections.creditLedger,
+        [
+          Query.equal("user_id", ctx.userId),
+          Query.equal("type", "topup"),
+          Query.limit(1),
+        ]
+      );
+      if (topupsRes.documents.length === 0) {
+        return NextResponse.json(
+          {
+            error:
+              "Creating a persistent volume requires at least one completed credit top-up (promotional or admin credits alone do not qualify). Top up on the Billing page.",
+          },
+          { status: 402 }
+        );
+      }
+    }
+
     const liumVol = await createLiumVolume({
       name: `${ctx.userId.slice(0, 8)}-${body.name}`,
       description: body.description || `VoltGPU volume for ${ctx.userId}`,

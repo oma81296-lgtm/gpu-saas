@@ -29,7 +29,7 @@ export function assertNotSanctionedCountry(req: NextRequest): void {
 
 /**
  * Known cryptocurrency mining binaries, stratum protocols, mining pools, and
- * prohibited deepfake/face-swap images blocked under VoltGPU & Creem AUP.
+ * prohibited deepfake/face-swap images blocked under VoltGPU & Kelviq AUP.
  */
 const BLOCKED_WORKLOAD_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   {

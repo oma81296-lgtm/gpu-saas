@@ -9,7 +9,7 @@ import {
   ExternalLink,
   Layers,
   LifeBuoy,
-  LogIn,
+  Lock,
   Megaphone,
   Server,
   ShieldCheck,
@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/components/auth-provider";
 import { BrandMark, BrandWordmark } from "@/components/brand-logo";
 import { UserProfileMenu } from "@/components/user-profile-menu";
-import { Badge, Button } from "@/components/ui/primitives";
+import { Badge } from "@/components/ui/primitives";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -52,6 +52,7 @@ import {
 export type AdminTabKey =
   | "overview"
   | "pods"
+  | "gpu_requests"
   | "support"
   | "pricing"
   | "templates"
@@ -71,6 +72,7 @@ const ADMIN_NAV_GROUPS: { label: string; items: AdminNavItem[] }[] = [
     items: [
       { key: "overview", label: "Overview", icon: Activity },
       { key: "pods", label: "Pods & Logs", icon: Server },
+      { key: "gpu_requests", label: "GPU Requests", icon: Lock },
       { key: "support", label: "Support Desk", icon: LifeBuoy },
       { key: "users", label: "Users & Credits", icon: Users },
     ],
@@ -94,6 +96,7 @@ const ADMIN_NAV_GROUPS: { label: string; items: AdminNavItem[] }[] = [
 const TAB_LABELS: Record<AdminTabKey, string> = {
   overview: "Overview",
   pods: "Pods & Logs",
+  gpu_requests: "GPU Requests",
   support: "Support Desk",
   pricing: "Pricing Rules",
   templates: "Templates",
@@ -106,14 +109,15 @@ function AdminSidebar({
   activeTab,
   onTabChange,
   supportUnread,
+  pendingGpuRequests,
   mainAppLink,
 }: {
   activeTab: AdminTabKey;
   onTabChange: (tab: AdminTabKey) => void;
   supportUnread: number;
+  pendingGpuRequests: number;
   mainAppLink: { href: string; external: boolean };
 }) {
-  const { user } = useAuth();
   const { setOpenMobile } = useSidebar();
 
   const handleTabSelect = (tab: AdminTabKey) => {
@@ -162,7 +166,11 @@ function AdminSidebar({
                   const Icon = item.icon;
                   const active = activeTab === item.key;
                   const badgeCount =
-                    item.key === "support" ? supportUnread : 0;
+                    item.key === "support"
+                      ? supportUnread
+                      : item.key === "gpu_requests"
+                        ? pendingGpuRequests
+                        : 0;
                   return (
                     <SidebarMenuItem key={item.key}>
                       <SidebarMenuButton
@@ -203,7 +211,7 @@ function AdminSidebar({
         ))}
       </SidebarContent>
 
-      <SidebarFooter className="border-t border-zinc-800/80 p-2 space-y-2">
+      <SidebarFooter className="border-t border-zinc-800/80 p-2">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton
@@ -225,30 +233,6 @@ function AdminSidebar({
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
-
-        {!user && (
-          <>
-            <div className="flex flex-col gap-2 group-data-[collapsible=icon]:hidden">
-              <Link href="/login?next=%2F">
-                <Button variant="secondary" size="sm" className="w-full">
-                  Sign in
-                </Button>
-              </Link>
-            </div>
-            <SidebarMenu className="hidden group-data-[collapsible=icon]:flex">
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  render={<Link href="/login?next=%2F" />}
-                  tooltip="Sign in"
-                  className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
-                >
-                  <LogIn />
-                  <span>Sign in</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </>
-        )}
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
@@ -259,11 +243,13 @@ export function AdminShell({
   activeTab,
   onTabChange,
   supportUnread = 0,
+  pendingGpuRequests = 0,
   children,
 }: {
   activeTab: AdminTabKey;
   onTabChange: (tab: AdminTabKey) => void;
   supportUnread?: number;
+  pendingGpuRequests?: number;
   children: React.ReactNode;
 }) {
   const router = useRouter();
@@ -291,6 +277,7 @@ export function AdminShell({
         activeTab={activeTab}
         onTabChange={onTabChange}
         supportUnread={supportUnread}
+        pendingGpuRequests={pendingGpuRequests}
         mainAppLink={mainAppLink}
       />
 

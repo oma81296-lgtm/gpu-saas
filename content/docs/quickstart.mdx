@@ -14,11 +14,12 @@ Sign up at [`/register`](/register) using email & password or OAuth. Once signed
 VoltGPU uses a strict prepaid credit model so you never receive a surprise invoice.
 
 1. Open [Billing & Credits](/billing).
-2. Choose a credit pack:
+2. Choose a quick preset or enter any custom whole-dollar amount from **$5 to $1,000**:
    - **$10 Starter** — great for testing (~18 hrs on RTX 4090 or ~4 hrs on H100)
-   - **$25 Builder** — ideal for fine-tuning and dev experiments
+   - **$25 Builder** *(Popular)* — ideal for fine-tuning and dev experiments
    - **$50 Pro** — sustained inference and multi-GPU training
-   - **$100 Scale** — production workloads and larger clusters
+   - **$100 Scale** — high-throughput clusters and production workloads
+   - **$250 Team** — extended multi-node runs and team credit balance
 3. Complete checkout. Credits are added to your balance automatically.
 
 <Callout type="info">
@@ -42,7 +43,7 @@ cat ~/.ssh/id_ed25519.pub
 
 1. Navigate to [Browse GPUs](/browse).
 2. Filter by GPU model, VRAM, GPU count, or hourly price and click **Deploy**.
-3. Pick a curated template (such as **PyTorch 2.12 + CUDA 13.0**, **vLLM OpenAI-Compatible Server**, **ComfyUI Studio**, or **Ollama LLM Runner**) or enter a custom Docker image.
+3. Pick a curated template (such as **PyTorch 2.12 + CUDA 13.0**, **vLLM OpenAI-Compatible Server**, **ComfyUI Studio**, or **Ollama LLM Runner**).
 4. Select your SSH key, optionally attach a persistent volume, and click **Launch Pod**.
 
 ## 5. Connect & Verify GPU Access
@@ -59,4 +60,4 @@ nvidia-smi
 
 ## 6. Stop the Pod When Finished
 
-When your job is complete, click **Stop** in [My Pods](/pods) (or call `stop_pod` via MCP / `DELETE /api/pods/:id` via REST). Per-second billing stops immediately and any remaining seconds since the last metering tick are settled cleanly.
+When your job is complete, click **Stop** in [My Pods](/pods) (or ask your connected AI agent to stop it). Per-second billing stops immediately and any remaining seconds since the last metering tick are settled cleanly.

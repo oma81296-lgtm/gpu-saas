@@ -5,18 +5,19 @@ description: How prepaid credit packs, per-second GPU metering, launch buffers, 
 
 VoltGPU operates on a **strict prepaid credit model**. You fund your wallet ahead of time and pay only for the exact seconds your pods run—never more than your available balance.
 
-## Prepaid Credit Packs
+## Prepaid Credit Top-Ups
 
-Top up anytime from [Billing & Credits](/billing) or programmatically via `POST /api/billing/checkout` (or MCP `create_topup_link`):
+Top up any whole-dollar amount from **$5 to $1,000** anytime from [Billing & Credits](/billing) (or by asking your connected AI agent for a top-up link):
 
-| Pack ID | Amount | Best For |
+| Quick Preset | Tier | Best For |
 | :--- | :--- | :--- |
-| `pack_10` | **$10 Starter** | ~18 hrs on RTX 4090 or ~4 hrs on H100 |
-| `pack_25` | **$25 Builder** *(Popular)* | Fine-tuning & development experiments |
-| `pack_50` | **$50 Pro** | Multi-GPU training & sustained inference |
-| `pack_100` | **$100 Scale** | High-throughput clusters & production workloads |
+| **$10** | Starter | ~18 hrs on RTX 4090 or ~4 hrs on H100 |
+| **$25** *(Popular)* | Builder | Fine-tuning & development experiments |
+| **$50** | Pro | Multi-GPU training & sustained inference |
+| **$100** | Scale | High-throughput clusters & production workloads |
+| **$250** | Team | Extended multi-node runs & team credit balance |
 
-Credits are applied to your account automatically as soon as checkout completes.
+You can also enter any custom whole-dollar amount between **$5** and **$1,000**. Credits are applied to your account automatically as soon as hosted checkout completes.
 
 ## Per-Second Metering
 

@@ -1,0 +1,50 @@
+---
+title: High-Tier GPU Access & Verification
+description: How admin verification and node-level access requests work for restricted flagship NVIDIA GPUs (GB300, B300 SXM6 AC, and B200).
+---
+
+Most Secure-tier GPUs on VoltGPU—including RTX 4090, RTX 5090, L40S, A100, H100, and H200—can be deployed instantly. However, select flagship Blackwell-class GPUs require **manual admin verification** before deployment is unlocked.
+
+## Restricted GPU Models
+
+The following high-tier GPU models require an approved access request before you can launch a pod:
+
+| GPU Model | Deployment Mode | Approval Scope |
+| :--- | :--- | :--- |
+| **GB300** | Admin Verification Required | Per GPU node |
+| **B300 SXM6 AC** | Admin Verification Required | Per GPU node |
+| **B200** | Admin Verification Required | Per GPU node |
+
+<Callout type="info">
+  Approvals are granted **per specific GPU node** (matched to that host's fixed GPU configuration). If you want to deploy on a different restricted node, submit a separate access request for that node.
+</Callout>
+
+## How to Request Access
+
+1. **Sign In & Open Inventory**: Log into your VoltGPU account and go to [Browse GPUs](/browse).
+2. **Select a Restricted Node**: Restricted hosts display a **Restricted** badge and a **Request Access** button instead of **Deploy**. Click **Request Access** on the node you want to use.
+3. **Fill Out the Verification Form**:
+   - **GPU Count (Fixed)**: Automatically locked to the selected host's configuration.
+   - **Estimated Duration**: Choose `Less than 24 hours`, `1–7 days`, `1–4 weeks`, or `1+ month / Ongoing`.
+   - **Company / Organization** *(optional)*: Your company, lab, or team name.
+   - **Estimated Budget** *(optional)*: Approximate compute budget for the run.
+   - **Workload & Use Case** *(required, minimum 15 characters)*: Describe your intended workload (e.g., LLM pre-training, fine-tuning, inference benchmarking, model size, and framework). Your account email is attached automatically.
+4. **Submit**: Click **Submit Request**. Only one pending request is permitted per user per node.
+
+## Review & Unlocking Deployment
+
+- **Pending Review**: After submission, the node status updates to **Pending Approval** while the VoltGPU team verifies your request.
+- **In-App Notification**: Once reviewed, you will receive an in-app notification with the decision and any reviewer notes.
+- **Approved**: The **Deploy** button automatically unlocks for that node on [Browse GPUs](/browse) and your [Console](/console). Standard launch requirements—including the **30-minute prepaid credit launch buffer**—still apply when deploying.
+- **Not Approved**: If a request is declined, any admin note is shown when you reopen the request modal on that node, and you can submit a new request with updated details.
+
+## API & AI Agent (MCP) Deployments
+
+Admin verification is enforced across all deployment channels:
+
+- Attempting to deploy an unapproved restricted node via the REST API or a connected MCP AI agent (`deploy_pod`) is blocked until your account is approved for that node.
+- Once approved, you can deploy that node from the web UI, REST API, or your connected MCP agent normally.
+
+<Callout type="warn">
+  All approved high-tier GPU workloads must comply with our [Acceptable Use & Export Control Policy](/aup).
+</Callout>

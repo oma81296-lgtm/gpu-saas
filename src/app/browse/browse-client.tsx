@@ -5,8 +5,10 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   AlertTriangle,
+  Clock,
   Cpu,
   Globe,
+  Lock,
   RefreshCw,
   RotateCcw,
   Search,
@@ -16,12 +18,20 @@ import {
 import type { PublicCuratedTemplateDoc } from "@/lib/public-docs";
 import type { PublicMarketplaceGpuNode } from "@/lib/lium/types";
 import { BRAND, formatUsd } from "@/lib/brand";
+import { CUSTOM_DOCKER_ENABLED } from "@/lib/features";
+import { isRestrictedGpuModel } from "@/lib/gpu-access";
 import { AppShell } from "@/components/app-shell";
+import { useAuth } from "@/components/auth-provider";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/primitives";
 import { BrowseGridSkeleton } from "./browse-skeleton";
 
 const DeployWizard = dynamic(
   () => import("@/components/deploy-wizard").then((m) => m.DeployWizard),
+  { ssr: false }
+);
+
+const GpuRequestModal = dynamic(
+  () => import("@/components/gpu-request-modal").then((m) => m.GpuRequestModal),
   { ssr: false }
 );
 
@@ -130,11 +140,14 @@ async function fetchBrowseInventory(
       } else {
         templatesWarning =
           tplData.error ||
-          "Curated templates could not be loaded. You can still deploy using a custom Docker image.";
+          (CUSTOM_DOCKER_ENABLED
+            ? "Curated templates could not be loaded. You can still deploy using a custom Docker image."
+            : "Curated templates could not be loaded. Please refresh and try again.");
       }
     } else if (!signal.aborted) {
-      templatesWarning =
-        "Curated templates could not be loaded. You can still deploy using a custom Docker image.";
+      templatesWarning = CUSTOM_DOCKER_ENABLED
+        ? "Curated templates could not be loaded. You can still deploy using a custom Docker image."
+        : "Curated templates could not be loaded. Please refresh and try again.";
     }
   }
 
@@ -164,6 +177,16 @@ export function BrowseClient({
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { user, refreshProfile } = useAuth();
+
+  const approvedGpuNodeIdSet = useMemo(
+    () => new Set(user?.approvedGpuNodeIds || []),
+    [user?.approvedGpuNodeIds]
+  );
+  const pendingGpuNodeIdSet = useMemo(
+    () => new Set(user?.pendingGpuRequestNodeIds || []),
+    [user?.pendingGpuRequestNodeIds]
+  );
 
   const [nodes, setNodes] = useState<PublicMarketplaceGpuNode[]>(initialNodes);
   const [templates, setTemplates] =
@@ -180,6 +203,8 @@ export function BrowseClient({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const [selectedNode, setSelectedNode] =
+    useState<PublicMarketplaceGpuNode | null>(null);
+  const [requestNode, setRequestNode] =
     useState<PublicMarketplaceGpuNode | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -384,6 +409,10 @@ export function BrowseClient({
         if (shouldFetchTemplates) {
           setTemplatesWarning(result.templatesWarning);
         }
+        // Keep user's GPU approval status & balance in sync on manual refresh
+        if (forceRefresh && !silent) {
+          void refreshProfile();
+        }
 
         // Remove stale filter params from URL if selected model or count is no longer in stock
         const nextModels = new Set(result.nodes.map((n) => n.gpuModel));
@@ -421,6 +450,7 @@ export function BrowseClient({
     [
       rawGpuCountFilter,
       rawGpuFilter,
+      refreshProfile,
       templates.length,
       templatesWarning,
       updateUrlParams,
@@ -435,10 +465,16 @@ export function BrowseClient({
     return () => window.clearInterval(id);
   }, []);
 
-  // Silently refresh when user returns to a tab with aging inventory
+  // Refresh user profile on mount so newly approved/revoked GPU access reflects immediately
+  useEffect(() => {
+    void refreshProfile();
+  }, [refreshProfile]);
+
+  // Silently refresh when user returns to a tab with aging inventory (and always refresh user profile)
   useEffect(() => {
     const onVisibilityChange = () => {
       if (document.visibilityState !== "visible") return;
+      void refreshProfile();
       const generatedMs = generatedAt ? Date.parse(generatedAt) : 0;
       const ageMs = generatedMs > 0 ? Date.now() - generatedMs : Infinity;
       if (ageMs >= AUTO_REFRESH_THRESHOLD_MS) {
@@ -449,7 +485,7 @@ export function BrowseClient({
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () =>
       document.removeEventListener("visibilitychange", onVisibilityChange);
-  }, [generatedAt, loadData]);
+  }, [generatedAt, loadData, refreshProfile]);
 
   useEffect(() => {
     return () => {
@@ -728,7 +764,14 @@ export function BrowseClient({
           </Card>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {filtered.map((node) => (
+            {filtered.map((node) => {
+              const restricted = isRestrictedGpuModel(node.gpuModel);
+              const isApproved = restricted && approvedGpuNodeIdSet.has(node.id);
+              const isPending =
+                restricted && !isApproved && pendingGpuNodeIdSet.has(node.id);
+              const requiresRequest = restricted && !isApproved;
+
+              return (
               <Card
                 key={node.id}
                 className="p-5 flex flex-col justify-between hover:border-emerald-500/50 transition-colors"
@@ -825,13 +868,35 @@ export function BrowseClient({
                       </>
                     )}
                   </div>
-                  <Button size="sm" onClick={() => setSelectedNode(node)}>
-                    <Zap className="h-3.5 w-3.5" />
-                    Deploy
-                  </Button>
+                  {requiresRequest ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="border border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 hover:text-amber-200"
+                      onClick={() => setRequestNode(node)}
+                    >
+                      {isPending ? (
+                        <>
+                          <Clock className="h-3.5 w-3.5" />
+                          Requested
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="h-3.5 w-3.5" />
+                          Request
+                        </>
+                      )}
+                    </Button>
+                  ) : (
+                    <Button size="sm" onClick={() => setSelectedNode(node)}>
+                      <Zap className="h-3.5 w-3.5" />
+                      Deploy
+                    </Button>
+                  )}
                 </div>
               </Card>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -842,6 +907,14 @@ export function BrowseClient({
           node={selectedNode}
           templates={templates}
           onClose={() => setSelectedNode(null)}
+        />
+      )}
+
+      {requestNode && (
+        <GpuRequestModal
+          key={requestNode.id}
+          node={requestNode}
+          onClose={() => setRequestNode(null)}
         />
       )}
     </AppShell>

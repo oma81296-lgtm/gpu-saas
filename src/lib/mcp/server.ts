@@ -18,7 +18,10 @@ import { getSafeErrorMessage } from "@/lib/api-error";
 import { prepareTemplateEnvironment } from "@/lib/app-templates";
 import { BRAND, microUsdToUsd, usdToMicroUsd } from "@/lib/brand";
 import { assertAllowedWorkload } from "@/lib/compliance";
+import { isCustomDockerEnabled } from "@/lib/features";
 import { decodeGpuId, encodeGpuId } from "@/lib/gpu-id";
+import { isRestrictedGpuModel } from "@/lib/gpu-access";
+import { hasApprovedGpuAccess } from "@/lib/gpu-access-server";
 import { applyLedgerTransaction } from "@/lib/ledger";
 import {
   execCommandInPod,
@@ -596,71 +599,105 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
   );
 
   // 6. deploy_pod
+  const customDockerAllowed = isCustomDockerEnabled();
+  const deployPodInputSchema = {
+    gpu_id: z
+      .string()
+      .min(1)
+      .describe("The opaque gpuId returned by list_gpus"),
+    pod_name: z
+      .string()
+      .trim()
+      .min(2)
+      .max(64)
+      .regex(
+        /^[a-zA-Z0-9._-]+$/,
+        "Use only letters, numbers, dots, underscores, or hyphens"
+      )
+      .describe("Human-friendly pod name, e.g. 'comfyui-flux-1'"),
+    template_slug: z
+      .string()
+      .optional()
+      .describe(
+        customDockerAllowed
+          ? "Slug of a curated template from list_templates (e.g. 'comfyui', 'vllm-openai', 'ollama', 'pytorch-cuda13'). Defaults to 'pytorch-cuda13' if neither template_slug nor custom_docker_image is provided."
+          : "Slug of a curated template from list_templates (e.g. 'comfyui', 'vllm-openai', 'ollama', 'pytorch-cuda13'). Defaults to 'pytorch-cuda13'."
+      ),
+    ...(customDockerAllowed
+      ? {
+          custom_docker_image: z
+            .string()
+            .trim()
+            .optional()
+            .describe("Optional custom Docker image (e.g. 'vllm/vllm-openai:latest')"),
+        }
+      : {}),
+    gpu_count: z
+      .number()
+      .int()
+      .min(1)
+      .max(16)
+      .optional()
+      .describe("Number of GPUs to rent on this node"),
+    enable_jupyter: z
+      .boolean()
+      .optional()
+      .default(true)
+      .describe("Enable browser JupyterLab URL (default true)"),
+    custom_ports: z
+      .array(z.number().int().min(1).max(65535))
+      .optional()
+      .describe(
+        customDockerAllowed
+          ? "Ports to expose when using a custom Docker image"
+          : "Optional ports to expose on the pod container"
+      ),
+    env_vars: z
+      .record(z.string(), z.string())
+      .optional()
+      .describe(
+        customDockerAllowed
+          ? "Environment variables for custom Docker image workloads"
+          : "Optional environment variables for the pod container"
+      ),
+    startup_commands: z
+      .string()
+      .max(2000)
+      .optional()
+      .describe("Optional shell command to run on container startup"),
+    volume_id: z
+      .string()
+      .optional()
+      .describe("Optional persistent volumeId from list_volumes / create_volume to mount on launch"),
+    backup_id: z
+      .string()
+      .optional()
+      .describe("Optional completed backupId from list_backups to restore on launch"),
+  };
+
   server.tool(
     "deploy_pod",
     `Rent and launch a Secure-tier GPU pod on ${BRAND.name}. Billing starts per second immediately on launch. Always confirm GPU choice and hourly cost with the user before calling this tool.`,
-    {
-      gpu_id: z
-        .string()
-        .min(1)
-        .describe("The opaque gpuId returned by list_gpus"),
-      pod_name: z
-        .string()
-        .trim()
-        .min(2)
-        .max(64)
-        .regex(
-          /^[a-zA-Z0-9._-]+$/,
-          "Use only letters, numbers, dots, underscores, or hyphens"
-        )
-        .describe("Human-friendly pod name, e.g. 'comfyui-flux-1'"),
-      template_slug: z
-        .string()
-        .optional()
-        .describe(
-          "Slug of a curated template from list_templates (e.g. 'comfyui', 'vllm-openai', 'ollama', 'pytorch-cuda13'). Defaults to 'pytorch-cuda13' if neither template_slug nor custom_docker_image is provided."
-        ),
-      custom_docker_image: z
-        .string()
-        .trim()
-        .optional()
-        .describe("Optional custom Docker image (e.g. 'vllm/vllm-openai:latest')"),
-      gpu_count: z
-        .number()
-        .int()
-        .min(1)
-        .max(16)
-        .optional()
-        .describe("Number of GPUs to rent on this node"),
-      enable_jupyter: z
-        .boolean()
-        .optional()
-        .default(true)
-        .describe("Enable browser JupyterLab URL (default true)"),
-      custom_ports: z
-        .array(z.number().int().min(1).max(65535))
-        .optional()
-        .describe("Ports to expose when using a custom Docker image"),
-      env_vars: z
-        .record(z.string(), z.string())
-        .optional()
-        .describe("Environment variables for custom Docker image workloads"),
-      startup_commands: z
-        .string()
-        .max(2000)
-        .optional()
-        .describe("Optional shell command to run on container startup"),
-      volume_id: z
-        .string()
-        .optional()
-        .describe("Optional persistent volumeId from list_volumes / create_volume to mount on launch"),
-      backup_id: z
-        .string()
-        .optional()
-        .describe("Optional completed backupId from list_backups to restore on launch"),
-    },
-    async (args) => {
+    deployPodInputSchema,
+    async (args: {
+      gpu_id: string;
+      pod_name: string;
+      template_slug?: string;
+      custom_docker_image?: string;
+      gpu_count?: number;
+      enable_jupyter: boolean;
+      custom_ports?: number[];
+      env_vars?: Record<string, string>;
+      startup_commands?: string;
+      volume_id?: string;
+      backup_id?: string;
+    }) => {
       try {
+        if (!customDockerAllowed && args.custom_docker_image) {
+          return errorResult(
+            "Custom Docker image deployments are currently disabled. Please choose a curated template via template_slug (call list_templates to see available options)."
+          );
+        }
         assertAllowedWorkload({
           customDockerImage: args.custom_docker_image,
           startupCommands: args.startup_commands,
@@ -700,6 +737,20 @@ export function createVoltGpuMcpServer(ctx: AuthenticatedContext): McpServer {
           return errorResult(
             "Selected GPU node is no longer available. Call list_gpus again to pick an available GPU."
           );
+        }
+
+        if (isRestrictedGpuModel(node.gpuModel)) {
+          const approved = await hasApprovedGpuAccess(
+            databases,
+            ctx.userId,
+            node.gpuModel,
+            node.id
+          );
+          if (!approved) {
+            return errorResult(
+              `Deploying this ${node.gpuModel} node requires admin approval. Submit an access request at ${BRAND.appUrl}/browse.`
+            );
+          }
         }
 
         const gpuCount = args.gpu_count || node.availableGpuCount;

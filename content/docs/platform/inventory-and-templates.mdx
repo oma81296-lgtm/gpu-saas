@@ -1,0 +1,32 @@
+---
+title: GPU Inventory & Templates
+description: Browse live Secure-tier NVIDIA GPU inventory and launch curated one-click AI and ML templates.
+---
+
+The [Browse GPUs](/browse) page displays live Secure-tier NVIDIA GPU inventory with real-time per-GPU and per-node hourly pricing, VRAM, CPU, RAM, free disk space, location, and reliability score.
+
+<Callout type="info">
+  Flagship **GB300**, **B300 SXM6 AC**, and **B200** nodes require one-time admin verification before deployment. See [High-Tier GPU Access & Verification](./high-tier-gpu-access) to learn how to request access.
+</Callout>
+
+## Curated One-Click Templates
+
+VoltGPU ships ready-to-run templates so you can skip CUDA and driver setup:
+
+| Slug | Template | Category | Default Ports | Min VRAM |
+| :--- | :--- | :--- | :--- | :--- |
+| `pytorch-cuda13` | PyTorch 2.12 + CUDA 13.0 (DinD) | Base | `22, 8888` | 16 GB |
+| `pytorch-cuda128` | PyTorch 2.11 + CUDA 12.8 + JupyterLab | Notebook | `22, 8888` | 16 GB |
+| `cuda-devel` | NVIDIA CUDA 13.0 Devel (Ubuntu) | Base | `22` | 8 GB |
+| `vllm-openai` | vLLM OpenAI-Compatible Server | AI App | `22, 8000` | 24 GB |
+| `comfyui` | ComfyUI Studio | AI App | `22, 8188` | 16 GB |
+| `ollama` | Ollama LLM Runner | AI App | `22, 11434` | 16 GB |
+| `ostris-aitoolkit` | Ostris AI Toolkit (LoRA Trainer) | AI App | `22, 8675` | 24 GB |
+
+## Root Access & Exposed Ports
+
+Every curated template includes full root SSH access inside an isolated container so you can install Python packages, clone repositories, or run custom scripts. You can also expose additional HTTP ports from your running pod's detail page.
+
+<Callout type="warn">
+  All workloads and startup commands must comply with the [Acceptable Use & Export Control Policy](/aup). Prohibited workloads (such as crypto mining or unauthorized scanning) are blocked automatically.
+</Callout>

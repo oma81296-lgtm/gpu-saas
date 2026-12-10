@@ -7,20 +7,29 @@ Container root filesystems are ephemeral—when a pod is terminated, unsaved fil
 
 ## Persistent Volumes
 
-Persistent volumes are network-backed storage volumes that survive pod termination and can be mounted on new pods.
+Persistent volumes are object-storage-backed network volumes that survive pod termination and can be mounted on new pods at **`/mnt`**.
 
-- Create and manage volumes on the [Volumes](/volumes) page (or via `POST /api/volumes` / MCP `create_volume`).
-- Attach an active volume to any pod at launch by selecting it in the deploy drawer (or passing `volumeId` / `volume_id`).
-- Volume names must be 2–64 characters using letters, numbers, dots, underscores, or hyphens (e.g., `models-cache`).
-- A positive credit balance is required to create persistent volumes. Storage is metered based on used GB.
+- **Creating a volume:** Create and manage volumes on the [Volumes](/volumes) page (or ask your connected AI agent to create one). Creating a volume requires a positive credit balance and at least one completed credit top-up.
+- **Naming:** Volume names must be 2–64 characters using letters, numbers, dots, underscores, or hyphens (e.g., `models-cache`).
+- **Attaching:** Attach an active volume at launch in the deploy drawer, or attach one to an existing pod (without a volume) via reboot. Once attached to a pod, a volume cannot be detached or swapped—terminate the pod to release it (your data stays on the volume). One volume can be mounted on multiple pods at once (shared view, no file locking).
+- **Mount path & permissions:** Volumes mount at **`/mnt`** with `0777` permissions. Keep SSH private keys on the container disk (`chmod 600`) rather than inside `/mnt`.
+- **Performance & egress:** Because volumes are object-backed, random I/O is slower than local NVMe disk and **every read from `/mnt` incurs egress charges** (writes are free). For heavy I/O or repeated reads during training, copy datasets/weights to `/root` or `/tmp` and write checkpoints back to `/mnt`.
+- **Billing & negative balance policy:**
+  - Storage is metered continuously based on used GB, including while detached from all pods.
+  - Daily storage and read egress are settled once finalized (typically ~2 days after usage) and can be inspected in **Cost History (30d)** on the [Volumes](/volumes) page.
+  - If your credit balance drops below `$0`, volumes continue billing and we email you to top up. If your balance remains at or below `-$5.00` for **48 hours**, active volumes are automatically deleted to prevent runaway debt.
+
+<Callout type="info">
+  Pod backups capture `/root` only and do **not** include `/mnt`.
+</Callout>
 
 ## Pod Backups & Restore
 
 Backups capture a snapshot of a running pod's `/root` directory so you can pause work and resume on another GPU later.
 
-1. **Create a Backup**: While a pod is `running`, trigger a snapshot from [Backups](/backups), `POST /api/pods/:id/backup`, or MCP `create_backup`.
+1. **Create a Backup**: While a pod is `running`, trigger a snapshot from [Backups](/backups) (or ask your connected AI agent to back it up).
 2. **Wait for Completion**: Monitor the snapshot status (`in_progress` → `completed`) before stopping the source pod.
-3. **Restore on Launch**: When deploying a new pod, select the completed backup (or pass `backupId` / `backup_id`). VoltGPU restores your files to `/root` (or a custom subdirectory under `/root/`).
+3. **Restore on Launch**: When deploying a new pod, select the completed backup in the deploy drawer. VoltGPU restores your files to `/root` (or a custom subdirectory under `/root/`).
 
 <Callout type="info">
   Always verify a backup reaches `completed` status before terminating the source pod.

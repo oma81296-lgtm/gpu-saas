@@ -17,20 +17,15 @@ A **Pod** is an isolated GPU container running on a dedicated Secure-tier node. 
 
 ## Day-2 Pod Controls
 
-- **Remote Command Execution (`exec`)**: Run shell commands directly inside a running pod without opening a local terminal (available via the REST API `POST /api/pods/:id/exec` and MCP tool `exec_in_pod`). For long-running services, start them in the background:
-
-```bash
-nohup python server.py > /tmp/server.log 2>&1 &
-```
-
-- **Reboot Pod**: Restart the container without terminating the pod or losing its IP and port mappings (`POST /api/pods/:id/reboot` or MCP `reboot_pod`). Wait 15–30 seconds before reconnecting.
-- **Reset GPU**: Recover from CUDA hangs or stuck VRAM states without redeploying the container (`POST /api/pods/:id/reset-gpu` or MCP `reset_pod_gpu`). You can reset all GPUs or pass specific GPU indices.
-- **Live Telemetry**: Inspect live GPU utilization and VRAM usage on the [Usage](/usage) page or via MCP `get_pod_utilization`.
+- **Reboot Pod**: Restart the container without terminating the pod or losing its IP and port mappings from the pod page. Wait 15–30 seconds before reconnecting.
+- **Reset GPU**: Recover from CUDA hangs or stuck VRAM states without redeploying the container from the pod page.
+- **Live Telemetry**: Inspect live GPU utilization and VRAM usage on the [Usage](/usage) page.
+- **AI Agent Automation**: Connected MCP agents can also run commands inside running pods, inspect utilization, reboot pods, or reset GPUs on your behalf—see [What Your AI Agent Can Do](../mcp/tools).
 
 ## Terminating Pods
 
 Stopping a pod permanently destroys ephemeral container storage and immediately halts per-second billing.
 
 <Callout type="tip">
-  Need to keep model weights or checkpoints before stopping? Either mount a [Persistent Volume](/docs/platform/storage-and-backups#persistent-volumes) at launch or trigger a [Pod Backup](/docs/platform/storage-and-backups#pod-backups--restore) before terminating.
+  Need to keep model weights or checkpoints before stopping? Either mount a [Persistent Volume](./storage-and-backups#persistent-volumes) at launch or trigger a [Pod Backup](./storage-and-backups#pod-backups--restore) before terminating.
 </Callout>

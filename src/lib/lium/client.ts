@@ -98,9 +98,25 @@ async function liumFetch<T>(
 
   if (!res.ok) {
     const errObj = (json?.error as Record<string, string> | undefined) || {};
+    const detailMsg =
+      typeof json?.detail === "string"
+        ? json.detail
+        : Array.isArray(json?.detail)
+          ? json.detail
+              .map((d) =>
+                typeof d === "string"
+                  ? d
+                  : typeof (d as Record<string, unknown>)?.msg === "string"
+                    ? String((d as Record<string, unknown>).msg)
+                    : ""
+              )
+              .filter(Boolean)
+              .join("; ") || null
+          : null;
     const msg =
       errObj.message ||
       (typeof json?.message === "string" ? json.message : null) ||
+      detailMsg ||
       `Upstream compute API error (${res.status})`;
     throw new LiumApiError(msg, res.status, {
       code: errObj.code,
@@ -322,10 +338,13 @@ export async function editLiumPod(
   );
 }
 
-export async function rebootLiumPod(podId: string): Promise<unknown> {
+export async function rebootLiumPod(
+  podId: string,
+  options?: { volumeId?: string }
+): Promise<unknown> {
   return liumFetch(`/pods/${encodeURIComponent(podId)}/reboot`, {
     method: "POST",
-    body: {},
+    body: options?.volumeId ? { volume_id: options.volumeId } : {},
   });
 }
 

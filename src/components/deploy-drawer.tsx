@@ -9,6 +9,7 @@ import type { BackupDoc, SshKeyDoc, VolumeDoc } from "@/lib/appwrite/config";
 import type { PublicCuratedTemplateDoc } from "@/lib/public-docs";
 import type { MarketplaceGpuNode } from "@/lib/lium/types";
 import { formatMicroUsd, formatUsd, usdToMicroUsd } from "@/lib/brand";
+import { CUSTOM_DOCKER_ENABLED } from "@/lib/features";
 import { useAuth } from "./auth-provider";
 import { useTopUp } from "./topup-provider";
 import { Badge, Button, Input, Label, Select, Textarea } from "./ui/primitives";
@@ -25,6 +26,7 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
   const { openTopUpModal } = useTopUp();
 
   const [mode, setMode] = useState<"curated" | "custom">("curated");
+  const activeMode = CUSTOM_DOCKER_ENABLED ? mode : "curated";
   const [podName, setPodName] = useState("");
   const [gpuCount, setGpuCount] = useState(1);
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
@@ -125,7 +127,7 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
         .filter((n) => Number.isInteger(n) && n > 0 && n <= 65535);
 
       const payload =
-        mode === "curated"
+        activeMode === "curated"
           ? {
               executorId: node.id,
               podName,
@@ -259,34 +261,38 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
 
           {/* Mode Tabs */}
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-2 rounded-lg bg-zinc-900 p-1 border border-zinc-800">
-              <button
-                type="button"
-                onClick={() => setMode("curated")}
-                className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                  mode === "curated"
-                    ? "bg-zinc-800 text-white"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
-                Curated Templates
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode("custom")}
-                className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                  mode === "custom"
-                    ? "bg-zinc-800 text-white"
-                    : "text-zinc-400 hover:text-white"
-                }`}
-              >
-                <Container className="h-3.5 w-3.5 text-cyan-400" />
-                Custom Docker Image
-              </button>
-            </div>
+            {CUSTOM_DOCKER_ENABLED ? (
+              <div className="grid grid-cols-2 gap-2 rounded-lg bg-zinc-900 p-1 border border-zinc-800">
+                <button
+                  type="button"
+                  onClick={() => setMode("curated")}
+                  className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    activeMode === "curated"
+                      ? "bg-zinc-800 text-white"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                  Curated Templates
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode("custom")}
+                  className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    activeMode === "custom"
+                      ? "bg-zinc-800 text-white"
+                      : "text-zinc-400 hover:text-white"
+                  }`}
+                >
+                  <Container className="h-3.5 w-3.5 text-cyan-400" />
+                  Custom Docker Image
+                </button>
+              </div>
+            ) : (
+              <Label>Template</Label>
+            )}
 
-            {mode === "curated" ? (
+            {activeMode === "curated" ? (
               <div className="grid grid-cols-1 gap-2 max-h-60 overflow-y-auto pr-1">
                 {templates.map((tpl) => {
                   const selected = tpl.$id === selectedTemplateId;
@@ -614,7 +620,7 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
                     ),
                     reason: `Add at least ${formatMicroUsd(
                       Math.max(0, minBufferMicro - user.balanceMicroUsd)
-                    )} to deploy ${gpuCount}x ${node.gpuModel}. Your pod configuration stays open.`,
+                    )} to deploy ${gpuCount}x ${node.gpuModel}.`,
                   })
                 }
               >

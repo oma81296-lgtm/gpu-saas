@@ -23,9 +23,12 @@ export default function AupPage() {
           phishing, or spam.
         </li>
         <li>
-          <strong>Prohibited Synthetic Media &amp; Content:</strong> Adult/NSFW
-          generation services, non-consensual deepfakes, face-swap tools, CSAM,
-          or any unlawful content.
+          <strong>Prohibited Synthetic Media &amp; Adult/Explicit Content:</strong>{" "}
+          Adult, sexually explicit, or NSFW content generation or hosting,
+          non-consensual deepfakes, face-swap tools, CSAM, or any unlawful
+          content. These prohibitions apply across all workloads, including
+          pre-built or user-deployed templates such as <strong>ComfyUI</strong>,
+          Stable Diffusion, or custom Docker images.
         </li>
         <li>
           <strong>Host Interference:</strong> Attempting to escape containers,

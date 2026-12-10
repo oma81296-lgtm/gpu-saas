@@ -1,6 +1,7 @@
 {
   "title": "Billing & Usage",
   "pages": [
+    "pricing",
     "credits-and-pricing",
     "usage-and-limits"
   ]

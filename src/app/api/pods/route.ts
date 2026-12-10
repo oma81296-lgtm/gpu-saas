@@ -7,6 +7,8 @@ import { handleApiError } from "@/lib/api-error";
 import { sendOperatorAlert } from "@/lib/alerts";
 import { usdToMicroUsd } from "@/lib/brand";
 import { decodeGpuId } from "@/lib/gpu-id";
+import { isRestrictedGpuModel } from "@/lib/gpu-access";
+import { hasApprovedGpuAccess } from "@/lib/gpu-access-server";
 import {
   generateEphemeralSshPublicKey,
   getPlatformSshPublicKey,
@@ -23,6 +25,7 @@ import {
   listLiumPods,
   rentPod,
 } from "@/lib/lium/client";
+import { isCustomDockerEnabled } from "@/lib/features";
 import { getCuratedTemplates } from "@/lib/marketplace";
 import { prepareTemplateEnvironment } from "@/lib/app-templates";
 import { buildMarketplaceNodes, getActivePricingRules } from "@/lib/pricing";
@@ -196,6 +199,16 @@ export async function POST(req: NextRequest) {
     assertNotSanctionedCountry(req);
     const ctx = await requireAuth(req);
     const body = launchPodSchema.parse(await req.json());
+    const customDockerAllowed = isCustomDockerEnabled();
+    if (!customDockerAllowed && body.customDockerImage) {
+      return NextResponse.json(
+        {
+          error:
+            "Custom Docker image deployments are currently disabled. Please select a curated template.",
+        },
+        { status: 403 }
+      );
+    }
     assertAllowedWorkload({
       customDockerImage: body.customDockerImage,
       startupCommands: body.startupCommands,
@@ -243,6 +256,24 @@ export async function POST(req: NextRequest) {
         },
         { status: 409 }
       );
+    }
+
+    // 2b. Enforce admin approval requirement for restricted GPU models
+    if (isRestrictedGpuModel(node.gpuModel)) {
+      const approved = await hasApprovedGpuAccess(
+        databases,
+        ctx.userId,
+        node.gpuModel,
+        node.id
+      );
+      if (!approved) {
+        return NextResponse.json(
+          {
+            error: `Deploying this ${node.gpuModel} node requires admin approval. Please submit an access request from Browse GPUs.`,
+          },
+          { status: 403 }
+        );
+      }
     }
 
     const gpuCount = body.gpuCount || node.availableGpuCount;
@@ -293,6 +324,7 @@ export async function POST(req: NextRequest) {
 
     // 5. Resolve upstream template_id (either curated template slug/id, raw UUID, or temporary private template for custom Docker image)
     let resolvedTemplateId = body.templateId || "";
+    let matchedCurated = false;
     if (!body.customDockerImage && (body.templateSlug || body.templateId)) {
       const curatedTemplates = await getCuratedTemplates();
       const matched = curatedTemplates.find(
@@ -303,7 +335,21 @@ export async function POST(req: NextRequest) {
       );
       if (matched) {
         resolvedTemplateId = matched.lium_template_id;
+        matchedCurated = true;
       }
+    }
+    if (
+      !customDockerAllowed &&
+      !matchedCurated &&
+      resolvedTemplateId.startsWith("custom:")
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Custom Docker image deployments are currently disabled. Please select a curated template.",
+        },
+        { status: 403 }
+      );
     }
     let customImageUsed: string | null = null;
     let appAuthToken: string | null = null;
@@ -337,7 +383,11 @@ export async function POST(req: NextRequest) {
 
     if (!resolvedTemplateId) {
       return NextResponse.json(
-        { error: "Select a curated template or provide a custom Docker image." },
+        {
+          error: customDockerAllowed
+            ? "Select a curated template or provide a custom Docker image."
+            : "Select a curated template to deploy.",
+        },
         { status: 400 }
       );
     }

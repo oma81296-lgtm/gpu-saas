@@ -1,0 +1,52 @@
+---
+title: Pricing
+description: Live per-second Secure-tier NVIDIA GPU rates, storage metering, prepaid credit packs, and what is included on VoltGPU.
+---
+
+VoltGPU uses **transparent, pay-as-you-go per-second pricing** funded by a prepaid credit balance—with no subscriptions, no seat fees, and no surprise invoices.
+
+## Live GPU Compute Rates
+
+All GPUs on VoltGPU are dedicated **Secure-tier** NVIDIA hosts. Hourly rates reflect live inventory and are locked for the lifetime of your pod when you deploy.
+
+<DocsGpuPricingTable />
+
+<Callout type="info">
+  Multi-GPU pods scale linearly (`GPU Count × Per-GPU Hourly Rate`). Exact node pricing, VRAM, CPU, RAM, and disk specs are always shown before you confirm deployment on [Browse GPUs](/browse).
+</Callout>
+
+## How Compute Billing Works
+
+| Billing Rule | Details |
+| :--- | :--- |
+| **Metering Granularity** | Billed per second from pod start until termination: `(Elapsed Seconds × Hourly Rate) / 3600` |
+| **Launch Buffer** | Your wallet must hold at least **30 minutes** (50%) of the pod's hourly rate to launch. You are only charged for actual seconds used. |
+| **Final Settlement** | Stopping a pod immediately settles any unbilled seconds and halts further charges. |
+| **Balance Protection** | Low-balance alerts warn you before credits run out, and pods auto-stop at `$0` so you never accrue debt. |
+
+## Storage & Backups
+
+| Resource | Pricing & Behavior |
+| :--- | :--- |
+| **Container Root Disk** | Included at no extra charge while a pod is running (ephemeral—cleared on pod termination). |
+| **Persistent Volumes** | Object-backed storage mounted at `/mnt` that persists across pod restarts. Requires a positive balance and at least one completed top-up. Billed continuously for stored GB (even while detached) plus read egress (writes are free); exact daily egress settles ~2 days later. If a balance stays at or below `-$5.00` for 48 hours, volumes are automatically deleted. |
+| **Pod Backups** | On-demand `/root` snapshots stored for later restore onto any new pod. Metered based on stored GB. |
+
+See [Storage & Backups](../platform/storage-and-backups) for setup and restore instructions.
+
+## Included at No Extra Cost
+
+Every VoltGPU account includes the following at **$0**:
+
+- **Curated One-Click AI & ML Templates**: PyTorch, JupyterLab, CUDA, vLLM, ComfyUI, Ollama, and Ostris AI Toolkit.
+- **Root SSH & Web Console**: Full root access inside your container plus pre-mapped and custom HTTP ports.
+- **Live Telemetry & Spend Ledger**: Real-time GPU utilization, VRAM monitoring, and an immutable transaction ledger.
+- **Native MCP Server & REST API**: Connect Claude, Cursor, Antigravity, or custom automation scripts with zero API fees.
+
+## Prepaid Credits & Taxes
+
+Fund your wallet anytime from [Billing & Credits](/billing) with any whole-dollar amount from **$5 to $1,000** (or pick a quick preset from **$10 to $250**).
+
+- **No Subscriptions**: Credits are consumed only when your resources run.
+- **Merchant of Record**: Payments and applicable taxes are processed by **Kelviq** (listed prices are tax-exclusive).
+- **Learn More**: Read [Credits & Pricing](./credits-and-pricing) for top-up presets and ledger details, or review our [Refund Policy](/refunds).

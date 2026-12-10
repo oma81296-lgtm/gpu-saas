@@ -2,13 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAuth } from "@/lib/appwrite/server";
 import { handleApiError } from "@/lib/api-error";
-import { assertNotSanctionedCountry } from "@/lib/compliance";
-import { createCreemCheckout } from "@/lib/creem";
+import { TOPUP_MAX_USD, TOPUP_MIN_USD } from "@/lib/brand";
+import { assertNotSanctionedCountry, getRequestCountryCode } from "@/lib/compliance";
+import { createPaymentCheckout } from "@/lib/payments";
 import { checkRateLimit, createRateLimitResponse } from "@/lib/rate-limit";
 
 const checkoutSchema = z.object({
-  packId: z.enum(["pack_10", "pack_25", "pack_50", "pack_100"]),
-  mode: z.enum(["overlay", "hosted"]).optional().default("overlay"),
+  amountUsd: z
+    .number()
+    .int("Amount must be a whole dollar amount")
+    .min(TOPUP_MIN_USD, `Minimum top-up is $${TOPUP_MIN_USD}`)
+    .max(TOPUP_MAX_USD, `Maximum top-up is $${TOPUP_MAX_USD}`),
 });
 
 export async function POST(req: NextRequest) {
@@ -30,12 +34,17 @@ export async function POST(req: NextRequest) {
     }
 
     const body = checkoutSchema.parse(await req.json());
+    const forwardedFor = req.headers.get("x-forwarded-for");
+    const ipAddress = forwardedFor
+      ? forwardedFor.split(",")[0]?.trim() || null
+      : req.headers.get("x-real-ip")?.trim() || null;
 
-    const session = await createCreemCheckout({
-      packId: body.packId,
+    const session = await createPaymentCheckout({
+      amountUsd: body.amountUsd,
       userId: ctx.userId,
       email: ctx.email,
-      mode: body.mode,
+      countryCode: getRequestCountryCode(req),
+      ipAddress,
     });
 
     return NextResponse.json(session);

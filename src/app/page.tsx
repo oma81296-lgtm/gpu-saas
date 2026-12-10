@@ -13,14 +13,22 @@ import {
   Wallet,
   Zap,
 } from "lucide-react";
-import { BRAND, CREDIT_PACKS, formatUsd } from "@/lib/brand";
+import {
+  BRAND,
+  TOPUP_MAX_USD,
+  TOPUP_MIN_USD,
+  TOPUP_PRESETS,
+  formatUsd,
+} from "@/lib/brand";
 import { getDocsHref } from "@/lib/domains";
+import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { fetchPublicNodes } from "@/lib/lium/client";
 import { buildMarketplaceNodes, getActivePricingRules } from "@/lib/pricing";
 import { Badge, Card } from "@/components/ui/primitives";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Skeleton } from "@/components/ui/skeleton";
 import { LandingHeader } from "@/components/landing-header";
+import { CUSTOM_DOCKER_ENABLED } from "@/lib/features";
 import { LandingHero } from "@/components/landing-hero";
 import { SiteFooter } from "@/components/site-footer";
 import { cn } from "@/lib/utils";
@@ -252,11 +260,14 @@ export default function HomePage() {
                 <Rocket className="h-5 w-5" />
               </div>
               <h3 className="text-base font-semibold text-white">
-                One-Click AI Apps &amp; Custom Docker
+                {CUSTOM_DOCKER_ENABLED
+                  ? "One-Click AI Apps & Custom Docker"
+                  : "One-Click AI & ML Templates"}
               </h3>
               <p className="text-sm text-zinc-400">
-                Start PyTorch, JupyterLab, vLLM, CUDA, or Ollama instantly—or
-                pass any custom Docker image, environment variables, and ports.
+                {CUSTOM_DOCKER_ENABLED
+                  ? "Start PyTorch, JupyterLab, vLLM, CUDA, or Ollama instantly—or pass any custom Docker image, environment variables, and ports."
+                  : "Start PyTorch, JupyterLab, vLLM, CUDA, or Ollama instantly with pre-configured environments, root SSH, and exposed HTTP ports."}
               </p>
             </Card>
 
@@ -394,13 +405,17 @@ export default function HomePage() {
                 id="pricing-heading"
                 className="text-2xl font-bold tracking-tight text-white sm:text-3xl"
               >
-                Simple, prepaid credit packs
+                Flexible prepaid GPU credits
               </h2>
               <p className="text-sm text-zinc-400 sm:text-base">
-                Pay only for exact seconds used. No subscriptions, no minimum
+                Top up any custom amount from ${TOPUP_MIN_USD} to $
+                {TOPUP_MAX_USD.toLocaleString()} or start with a quick preset.
+                Pay only for exact seconds used—no subscriptions, no minimum
                 commitments, and automatic stop protection at $0. Payments and
                 applicable taxes are processed by our Merchant of Record,{" "}
-                <strong className="text-zinc-200 font-medium">Creem</strong>{" "}
+                <strong className="text-zinc-200 font-medium">
+                  {getActivePaymentProviderInfo().name}
+                </strong>{" "}
                 (prices are tax-exclusive; see our{" "}
                 <Link href="/refunds" className="text-emerald-400 hover:underline">
                   Refund Policy
@@ -418,11 +433,11 @@ export default function HomePage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {CREDIT_PACKS.map((pack) => {
-              const isPopular = "popular" in pack && pack.popular;
+            {TOPUP_PRESETS.slice(0, 4).map((preset) => {
+              const isPopular = "popular" in preset && preset.popular;
               return (
                 <Card
-                  key={pack.id}
+                  key={preset.usd}
                   className={cn(
                     "p-6 flex flex-col justify-between gap-5",
                     isPopular && "border-emerald-500/50 bg-zinc-900/80"
@@ -431,7 +446,7 @@ export default function HomePage() {
                   <div className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-sm font-semibold text-white">
-                        {pack.label}
+                        {preset.tier}
                       </span>
                       {isPopular && (
                         <Badge variant="emerald" className="text-[11px]">
@@ -440,10 +455,10 @@ export default function HomePage() {
                       )}
                     </div>
                     <div className="font-mono text-3xl font-bold text-white tabular-nums">
-                      {formatUsd(pack.usd, 0)}
+                      {formatUsd(preset.usd, 0)}
                     </div>
                     <p className="text-xs text-zinc-400 leading-relaxed">
-                      {pack.description}
+                      {preset.description}
                     </p>
                   </div>
                   <div className="space-y-2 pt-2 border-t border-zinc-800/80">

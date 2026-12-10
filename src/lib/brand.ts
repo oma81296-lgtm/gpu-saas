@@ -31,42 +31,40 @@ export function formatMicroUsd(microUsd: number, decimals = 2): string {
   return formatUsd(microUsdToUsd(microUsd), decimals);
 }
 
-export const CREDIT_PACKS = [
+export const TOPUP_MIN_USD = 5;
+export const TOPUP_MAX_USD = 1000;
+export const TOPUP_DEFAULT_USD = 25;
+
+export const TOPUP_PRESETS = [
   {
-    id: "pack_10",
     usd: 10,
-    microUsd: 10 * MICRO_USD_PER_USD,
-    label: "$10 Starter",
+    label: "$10",
+    tier: "Starter",
     description: "~18 hrs on RTX 4090 or ~4 hrs on H100",
-    envKey: "CREEM_PRODUCT_10",
-    defaultProductId: "prod_7Z6czRacFzSIdFxppUEBLW",
   },
   {
-    id: "pack_25",
     usd: 25,
-    microUsd: 25 * MICRO_USD_PER_USD,
-    label: "$25 Builder",
+    label: "$25",
+    tier: "Builder",
     description: "Great for fine-tuning & dev experiments",
     popular: true,
-    envKey: "CREEM_PRODUCT_25",
-    defaultProductId: "prod_ERLk0DGSALwbnYzNgDBvC",
   },
   {
-    id: "pack_50",
     usd: 50,
-    microUsd: 50 * MICRO_USD_PER_USD,
-    label: "$50 Pro",
+    label: "$50",
+    tier: "Pro",
     description: "Multi-GPU training & sustained inference",
-    envKey: "CREEM_PRODUCT_50",
-    defaultProductId: "prod_4DFjvRPqKptQ43fZLQVHVF",
   },
   {
-    id: "pack_100",
     usd: 100,
-    microUsd: 100 * MICRO_USD_PER_USD,
-    label: "$100 Scale",
+    label: "$100",
+    tier: "Scale",
     description: "High-throughput clusters & production workloads",
-    envKey: "CREEM_PRODUCT_100",
-    defaultProductId: "prod_3jbotbqNZKVw8YCnYs9sJe",
+  },
+  {
+    usd: 250,
+    label: "$250",
+    tier: "Team",
+    description: "Extended multi-node runs & team credit balance",
   },
 ] as const;

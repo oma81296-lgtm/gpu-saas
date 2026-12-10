@@ -1,17 +1,18 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
   Activity,
   ArrowRight,
+  Clock,
   Copy,
   Cpu,
-  CreditCard,
   ExternalLink,
   HardDrive,
   KeyRound,
+  Lock,
   Rocket,
   Server,
   Wallet,
@@ -20,14 +21,16 @@ import type { PodDoc, VolumeDoc } from "@/lib/appwrite/config";
 import type { PublicCuratedTemplateDoc } from "@/lib/public-docs";
 import type { MarketplaceGpuNode } from "@/lib/lium/types";
 import { BRAND, formatMicroUsd, formatUsd } from "@/lib/brand";
+import { isRestrictedGpuModel } from "@/lib/gpu-access";
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
 import { DeployDrawer } from "@/components/deploy-drawer";
+import { GpuRequestModal } from "@/components/gpu-request-modal";
 import { Badge, Button, Card } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export default function ConsolePage() {
-  const { user, loading: authLoading, authFetch } = useAuth();
+  const { user, loading: authLoading, authFetch, refreshProfile } = useAuth();
   const [pods, setPods] = useState<PodDoc[]>([]);
   const [volumes, setVolumes] = useState<VolumeDoc[]>([]);
   const [featuredGpus, setFeaturedGpus] = useState<MarketplaceGpuNode[]>([]);
@@ -35,48 +38,85 @@ export default function ConsolePage() {
   const [selectedNode, setSelectedNode] = useState<MarketplaceGpuNode | null>(
     null
   );
-  const [loading, setLoading] = useState(true);
+  const [requestNode, setRequestNode] = useState<MarketplaceGpuNode | null>(
+    null
+  );
+  const [gpusLoading, setGpusLoading] = useState(true);
+  const [podsLoading, setPodsLoading] = useState(true);
 
-  const loadConsole = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [gpuRes, tplRes] = await Promise.all([
-        fetch("/api/gpus"),
-        fetch("/api/templates"),
-      ]);
-      if (gpuRes.ok) {
-        const gData = (await gpuRes.json()) as { nodes?: MarketplaceGpuNode[] };
-        setFeaturedGpus((gData.nodes || []).slice(0, 4));
-      }
-      if (tplRes.ok) {
-        const tData = (await tplRes.json()) as {
-          templates?: PublicCuratedTemplateDoc[];
-        };
-        setTemplates(tData.templates || []);
-      }
+  const userId = user?.userId ?? null;
 
-      if (user) {
-        const [podsRes, volRes] = await Promise.all([
-          authFetch("/api/pods"),
-          authFetch("/api/volumes"),
-        ]);
+  const approvedGpuNodeIdSet = useMemo(
+    () => new Set(user?.approvedGpuNodeIds || []),
+    [user?.approvedGpuNodeIds]
+  );
+  const pendingGpuNodeIdSet = useMemo(
+    () => new Set(user?.pendingGpuRequestNodeIds || []),
+    [user?.pendingGpuRequestNodeIds]
+  );
+
+  useEffect(() => {
+    void refreshProfile();
+  }, [refreshProfile]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setGpusLoading(true);
+    void Promise.all([fetch("/api/gpus"), fetch("/api/templates")])
+      .then(async ([gpuRes, tplRes]) => {
+        if (cancelled) return;
+        if (gpuRes.ok) {
+          const gData = (await gpuRes.json()) as {
+            nodes?: MarketplaceGpuNode[];
+          };
+          if (!cancelled) setFeaturedGpus((gData.nodes || []).slice(0, 4));
+        }
+        if (tplRes.ok) {
+          const tData = (await tplRes.json()) as {
+            templates?: PublicCuratedTemplateDoc[];
+          };
+          if (!cancelled) setTemplates(tData.templates || []);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setGpusLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authLoading) return;
+    if (!userId) {
+      setPods([]);
+      setVolumes([]);
+      setPodsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setPodsLoading(true);
+    void Promise.all([authFetch("/api/pods"), authFetch("/api/volumes")])
+      .then(async ([podsRes, volRes]) => {
+        if (cancelled) return;
         if (podsRes.ok) {
           const pData = (await podsRes.json()) as { pods?: PodDoc[] };
-          setPods(pData.pods || []);
+          if (!cancelled) setPods(pData.pods || []);
         }
         if (volRes.ok) {
           const vData = (await volRes.json()) as { volumes?: VolumeDoc[] };
-          setVolumes(vData.volumes || []);
+          if (!cancelled) setVolumes(vData.volumes || []);
         }
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [user, authFetch]);
+      })
+      .finally(() => {
+        if (!cancelled) setPodsLoading(false);
+      });
 
-  useEffect(() => {
-    if (!authLoading) void loadConsole();
-  }, [authLoading, loadConsole]);
+    return () => {
+      cancelled = true;
+    };
+  }, [authLoading, userId, authFetch]);
 
   const activePods = pods.filter(
     (p) => p.status === "starting" || p.status === "running"
@@ -100,12 +140,6 @@ export default function ConsolePage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Link href="/billing">
-              <Button variant="secondary" size="sm">
-                <CreditCard className="h-3.5 w-3.5" />
-                Top Up Credits
-              </Button>
-            </Link>
             <Link href="/browse">
               <Button size="sm">
                 <Rocket className="h-3.5 w-3.5" />
@@ -243,7 +277,7 @@ export default function ConsolePage() {
                 View all <ArrowRight className="h-3 w-3" />
               </Link>
             </div>
-            {loading ? (
+            {podsLoading ? (
               <div className="space-y-3">
                 {Array.from({ length: 2 }).map((_, i) => (
                   <div key={i} className="flex items-center justify-between gap-4 py-2">
@@ -344,7 +378,7 @@ export default function ConsolePage() {
             </Link>
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {loading && featuredGpus.length === 0
+            {gpusLoading && featuredGpus.length === 0
               ? Array.from({ length: 4 }).map((_, i) => (
                   <Card key={i} className="p-4 space-y-3">
                     <div className="flex items-start justify-between">
@@ -357,7 +391,14 @@ export default function ConsolePage() {
                     <Skeleton className="h-8 w-full rounded-lg bg-zinc-800/80" />
                   </Card>
                 ))
-              : featuredGpus.map((node) => (
+              : featuredGpus.map((node) => {
+                const restricted = isRestrictedGpuModel(node.gpuModel);
+                const isApproved = restricted && approvedGpuNodeIdSet.has(node.id);
+                const isPending =
+                  restricted && !isApproved && pendingGpuNodeIdSet.has(node.id);
+                const requiresRequest = restricted && !isApproved;
+
+                return (
               <Card
                 key={node.id}
                 className="p-4 flex flex-col justify-between gap-3 hover:border-emerald-500/40 transition-colors"
@@ -378,16 +419,38 @@ export default function ConsolePage() {
                     </div>
                   </div>
                 </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="w-full"
-                  onClick={() => setSelectedNode(node)}
-                >
-                  Deploy
-                </Button>
+                {requiresRequest ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full border border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 hover:text-amber-200"
+                    onClick={() => setRequestNode(node)}
+                  >
+                    {isPending ? (
+                      <>
+                        <Clock className="h-3.5 w-3.5" />
+                        Requested
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="h-3.5 w-3.5" />
+                        Request
+                      </>
+                    )}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => setSelectedNode(node)}
+                  >
+                    Deploy
+                  </Button>
+                )}
               </Card>
-            ))}
+                );
+              })}
           </div>
         </section>
       </div>
@@ -397,6 +460,14 @@ export default function ConsolePage() {
         templates={templates}
         onClose={() => setSelectedNode(null)}
       />
+
+      {requestNode && (
+        <GpuRequestModal
+          key={requestNode.id}
+          node={requestNode}
+          onClose={() => setRequestNode(null)}
+        />
+      )}
     </AppShell>
   );
 }

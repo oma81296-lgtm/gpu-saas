@@ -42,37 +42,92 @@ function extractGpuUtilPercent(raw: Record<string, unknown> | null): number | nu
   return null;
 }
 
+const PODS_BATCH_SIZE = 200;
+const MAX_PODS_DOCS = 2000;
+const LEDGER_BATCH_SIZE = 500;
+const MAX_LEDGER_DOCS = 20_000;
+const DAY_MS = 86_400_000;
+
+async function listAllDocuments<T extends { $id: string }>(
+  databases: ReturnType<typeof createAdminAppwrite>["databases"],
+  databaseId: string,
+  collectionId: string,
+  baseQueries: string[],
+  batchSize: number,
+  maxDocs: number
+): Promise<{ docs: T[]; truncated: boolean }> {
+  const docs: T[] = [];
+  let cursor: string | null = null;
+  let truncated = false;
+
+  while (docs.length < maxDocs) {
+    const limit = Math.min(batchSize, maxDocs - docs.length);
+    const queries = [...baseQueries, Query.limit(limit)];
+    if (cursor) queries.push(Query.cursorAfter(cursor));
+
+    const res = await databases.listDocuments(databaseId, collectionId, queries);
+    const batch = res.documents as unknown as T[];
+    if (batch.length === 0) break;
+
+    docs.push(...batch);
+    if (batch.length < limit) break;
+
+    cursor = batch[batch.length - 1].$id;
+    if (docs.length >= maxDocs) {
+      truncated = true;
+      break;
+    }
+  }
+
+  return { docs, truncated };
+}
+
 export async function GET(req: NextRequest) {
   try {
     const ctx = await requireAuth(req);
     const daysParam = Number(req.nextUrl.searchParams.get("days") || "30");
-    const days = Math.min(366, Math.max(1, Number.isFinite(daysParam) ? Math.trunc(daysParam) : 30));
+    const days = Math.min(
+      366,
+      Math.max(1, Number.isFinite(daysParam) ? Math.trunc(daysParam) : 30)
+    );
+    const includeLive = req.nextUrl.searchParams.get("includeLive") !== "0";
 
     const now = new Date();
-    const sinceDate = new Date(now.getTime() - (days - 1) * 86_400_000);
+    const nowMs = now.getTime();
+    const sinceDate = new Date(nowMs - (days - 1) * DAY_MS);
     const sinceDay = sinceDate.toISOString().slice(0, 10);
     const untilDay = now.toISOString().slice(0, 10);
     const sinceIso = `${sinceDay}T00:00:00.000Z`;
+    const sinceMs = Date.parse(sinceIso);
 
     const { databases } = createAdminAppwrite();
     const { databaseId, collections } = APPWRITE_CONFIG;
 
-    const [podsRes, ledgerRes] = await Promise.all([
-      databases.listDocuments(databaseId, collections.pods, [
-        Query.equal("user_id", ctx.userId),
-        Query.orderDesc("started_at"),
-        Query.limit(200),
-      ]),
-      databases.listDocuments(databaseId, collections.creditLedger, [
-        Query.equal("user_id", ctx.userId),
-        Query.equal("type", "pod_usage"),
-        Query.greaterThanEqual("$createdAt", sinceIso),
-        Query.orderDesc("$createdAt"),
-        Query.limit(500),
-      ]),
+    const [podsPage, ledgerPage] = await Promise.all([
+      listAllDocuments<PodDoc>(
+        databases,
+        databaseId,
+        collections.pods,
+        [Query.equal("user_id", ctx.userId), Query.orderDesc("started_at")],
+        PODS_BATCH_SIZE,
+        MAX_PODS_DOCS
+      ),
+      listAllDocuments<CreditLedgerDoc>(
+        databases,
+        databaseId,
+        collections.creditLedger,
+        [
+          Query.equal("user_id", ctx.userId),
+          Query.equal("type", "pod_usage"),
+          Query.greaterThanEqual("$createdAt", sinceIso),
+          Query.orderDesc("$createdAt"),
+        ],
+        LEDGER_BATCH_SIZE,
+        MAX_LEDGER_DOCS
+      ),
     ]);
 
-    const allPods = podsRes.documents as unknown as PodDoc[];
+    const allPods = podsPage.docs;
     const windowPods = allPods.filter(
       (p) =>
         p.started_at >= sinceIso ||
@@ -80,7 +135,7 @@ export async function GET(req: NextRequest) {
         p.status === "starting" ||
         (p.stopped_at && p.stopped_at >= sinceIso)
     );
-    const usageEntries = ledgerRes.documents as unknown as CreditLedgerDoc[];
+    const usageEntries = ledgerPage.docs;
 
     // Query Lium for verified customer_ref GPU-hours, fault_closes, and live pod telemetry
     // (Never return Lium's wholesale usd_billed to end customers!)
@@ -94,13 +149,19 @@ export async function GET(req: NextRequest) {
 
     if (isLiumConfigured()) {
       const customerRef = sanitizeCustomerRef(ctx.userId);
+      const partnerPromise = getPartnerRentals({
+        since: sinceDay,
+        until: untilDay,
+        groupBy: "customer_ref",
+      });
+
+      const livePodsPromise = includeLive
+        ? listLiumPods()
+        : Promise.resolve(null);
+
       const [partnerRes, livePodsRes] = await Promise.allSettled([
-        getPartnerRentals({
-          since: sinceDay,
-          until: untilDay,
-          groupBy: "customer_ref",
-        }),
-        listLiumPods(),
+        partnerPromise,
+        livePodsPromise,
       ]);
 
       if (partnerRes.status === "fulfilled") {
@@ -109,13 +170,14 @@ export async function GET(req: NextRequest) {
           liumVerifiedGpuHours = Number(row.gpu_hours.toFixed(2));
           liumVerifiedRentals = row.rentals;
           liumFaultCloses = row.fault_closes;
-        } else {
-          liumVerifiedGpuHours = 0;
-          liumVerifiedRentals = 0;
         }
       }
 
-      if (livePodsRes.status === "fulfilled") {
+      if (
+        includeLive &&
+        livePodsRes.status === "fulfilled" &&
+        Array.isArray(livePodsRes.value)
+      ) {
         const liveById = new Map(livePodsRes.value.map((lp) => [lp.id, lp]));
         const runningUserPods = windowPods.filter(
           (p) => p.status === "running" && liveById.has(p.lium_pod_id)
@@ -134,54 +196,122 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // Build daily buckets
-    const dailyMap = new Map<
-      string,
-      { date: string; retailMicroUsd: number; gpuHours: number; podsCount: number }
-    >();
+    // Build daily buckets with exact UTC day boundaries
+    const dailyBuckets: Array<{
+      date: string;
+      startMs: number;
+      endMs: number;
+      retailMicroUsd: number;
+      gpuHours: number;
+      podsCount: number;
+    }> = [];
+    const dailyMap = new Map<string, (typeof dailyBuckets)[number]>();
+
     for (let i = 0; i < days; i++) {
-      const d = new Date(sinceDate.getTime() + i * 86_400_000)
-        .toISOString()
-        .slice(0, 10);
-      dailyMap.set(d, { date: d, retailMicroUsd: 0, gpuHours: 0, podsCount: 0 });
+      const dayStartMs = sinceMs + i * DAY_MS;
+      const date = new Date(dayStartMs).toISOString().slice(0, 10);
+      const bucket = {
+        date,
+        startMs: dayStartMs,
+        endMs: dayStartMs + DAY_MS,
+        retailMicroUsd: 0,
+        gpuHours: 0,
+        podsCount: 0,
+      };
+      dailyBuckets.push(bucket);
+      dailyMap.set(date, bucket);
     }
 
+    // Aggregate ledger spend by day and by pod_id (strictly within [sinceIso, now])
+    const ledgerSpendByPod = new Map<string, number>();
+    let totalLedgerRetailMicroUsd = 0;
+
     for (const entry of usageEntries) {
+      const amount = Math.abs(entry.amount_micro_usd);
+      totalLedgerRetailMicroUsd += amount;
+
       const day = entry.$createdAt.slice(0, 10);
       const bucket = dailyMap.get(day);
       if (bucket) {
-        bucket.retailMicroUsd += Math.abs(entry.amount_micro_usd);
+        bucket.retailMicroUsd += amount;
+      }
+
+      if (entry.pod_id) {
+        ledgerSpendByPod.set(
+          entry.pod_id,
+          (ledgerSpendByPod.get(entry.pod_id) || 0) + amount
+        );
       }
     }
 
-    // Per-GPU-model & per-pod usage stats
+    // Per-GPU-model & per-pod usage stats clamped to [sinceMs, nowMs]
     const byModelMap = new Map<
       string,
       { gpuModel: string; rentals: number; gpuHours: number; retailMicroUsd: number }
     >();
     let computedTotalGpuHours = 0;
-    let totalRetailMicroUsd = 0;
+    let totalPodWindowSpendMicroUsd = 0;
     let activeBurnRateHrMicroUsd = 0;
 
     const podRows = windowPods.map((pod) => {
-      const startMs = new Date(pod.started_at).getTime();
-      const endMs = pod.stopped_at
+      const podStartMs = new Date(pod.started_at).getTime();
+      const podEndMs = pod.stopped_at
         ? new Date(pod.stopped_at).getTime()
-        : now.getTime();
-      const durationHours = Math.max(0, (endMs - startMs) / 3_600_000);
+        : nowMs;
+
+      const totalDurationMs = Math.max(0, podEndMs - podStartMs);
+      const clampedStartMs = Math.max(podStartMs, sinceMs);
+      const clampedEndMs = Math.min(podEndMs, nowMs);
+      const windowDurationMs = Math.max(0, clampedEndMs - clampedStartMs);
+
+      const durationHours = windowDurationMs / 3_600_000;
       const gpuHours = durationHours * pod.gpu_count;
       computedTotalGpuHours += gpuHours;
-      totalRetailMicroUsd += pod.total_billed_micro_usd;
 
-      if (pod.status === "running" || pod.status === "starting") {
+      // Attribute spend strictly within the selected window
+      let windowBilledMicroUsd: number;
+      if (ledgerSpendByPod.has(pod.$id)) {
+        windowBilledMicroUsd = ledgerSpendByPod.get(pod.$id)!;
+      } else if (podStartMs >= sinceMs) {
+        windowBilledMicroUsd = pod.total_billed_micro_usd;
+      } else if (totalDurationMs > 0) {
+        windowBilledMicroUsd = Math.round(
+          pod.total_billed_micro_usd * (windowDurationMs / totalDurationMs)
+        );
+      } else {
+        windowBilledMicroUsd = 0;
+      }
+      totalPodWindowSpendMicroUsd += windowBilledMicroUsd;
+
+      const liveMeta = livePodStatusMap.get(pod.lium_pod_id);
+
+      // Only actively running, non-paused pods count toward current burn rate
+      if (pod.status === "running" && !liveMeta?.billingPaused) {
         activeBurnRateHrMicroUsd += pod.retail_rate_hr_micro_usd;
       }
 
-      const startDay = pod.started_at.slice(0, 10);
-      const dayBucket = dailyMap.get(startDay);
-      if (dayBucket) {
-        dayBucket.gpuHours += gpuHours;
-        dayBucket.podsCount += 1;
+      // Distribute GPU-hours and active pod count across each UTC day overlapped in window
+      if (windowDurationMs > 0) {
+        const firstDayIdx = Math.max(
+          0,
+          Math.floor((clampedStartMs - sinceMs) / DAY_MS)
+        );
+        const lastDayIdx = Math.min(
+          dailyBuckets.length - 1,
+          Math.floor((clampedEndMs - 1 - sinceMs) / DAY_MS)
+        );
+        for (let i = firstDayIdx; i <= lastDayIdx; i++) {
+          const dayBucket = dailyBuckets[i];
+          const overlapMs = Math.max(
+            0,
+            Math.min(clampedEndMs, dayBucket.endMs) -
+              Math.max(clampedStartMs, dayBucket.startMs)
+          );
+          if (overlapMs > 0) {
+            dayBucket.gpuHours += (overlapMs / 3_600_000) * pod.gpu_count;
+            dayBucket.podsCount += 1;
+          }
+        }
       }
 
       const modelRow = byModelMap.get(pod.gpu_model) || {
@@ -192,10 +322,8 @@ export async function GET(req: NextRequest) {
       };
       modelRow.rentals += 1;
       modelRow.gpuHours += gpuHours;
-      modelRow.retailMicroUsd += pod.total_billed_micro_usd;
+      modelRow.retailMicroUsd += windowBilledMicroUsd;
       byModelMap.set(pod.gpu_model, modelRow);
-
-      const liveMeta = livePodStatusMap.get(pod.lium_pod_id);
 
       return {
         id: pod.$id,
@@ -209,7 +337,7 @@ export async function GET(req: NextRequest) {
         durationHours: Number(durationHours.toFixed(2)),
         gpuHours: Number(gpuHours.toFixed(2)),
         retailRateHrMicroUsd: pod.retail_rate_hr_micro_usd,
-        totalBilledMicroUsd: pod.total_billed_micro_usd,
+        totalBilledMicroUsd: windowBilledMicroUsd,
         stopReason: pod.stop_reason || null,
         gpuUtilPercent: liveMeta?.gpuUtilPercent ?? null,
         billingPaused: liveMeta?.billingPaused ?? false,
@@ -217,7 +345,7 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    const daily = Array.from(dailyMap.values()).map((d) => ({
+    const daily = dailyBuckets.map((d) => ({
       date: d.date,
       retailMicroUsd: d.retailMicroUsd,
       gpuHours: Number(d.gpuHours.toFixed(2)),
@@ -231,15 +359,25 @@ export async function GET(req: NextRequest) {
       }))
       .sort((a, b) => b.retailMicroUsd - a.retailMicroUsd);
 
+    const usedVerifiedGpuHours =
+      liumVerifiedGpuHours !== null && liumVerifiedGpuHours > 0;
+
+    // Prefer exact ledger total when ledger entries exist so KPI reconciles with daily bars
+    const totalRetailMicroUsd =
+      usageEntries.length > 0
+        ? totalLedgerRetailMicroUsd
+        : totalPodWindowSpendMicroUsd;
+
     return NextResponse.json({
       window: { days, since: sinceDay, until: untilDay },
+      liveTelemetryIncluded: includeLive,
+      truncated: podsPage.truncated || ledgerPage.truncated,
       summary: {
         totalRetailMicroUsd,
-        gpuHours:
-          liumVerifiedGpuHours !== null && liumVerifiedGpuHours > 0
-            ? liumVerifiedGpuHours
-            : Number(computedTotalGpuHours.toFixed(2)),
-        verifiedGpuHours: liumVerifiedGpuHours,
+        gpuHours: usedVerifiedGpuHours
+          ? liumVerifiedGpuHours
+          : Number(computedTotalGpuHours.toFixed(2)),
+        verifiedGpuHours: usedVerifiedGpuHours ? liumVerifiedGpuHours : null,
         totalRentals:
           liumVerifiedRentals !== null && liumVerifiedRentals > 0
             ? liumVerifiedRentals

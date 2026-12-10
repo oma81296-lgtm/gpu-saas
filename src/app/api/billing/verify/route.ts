@@ -1,28 +1,29 @@
 import { NextRequest, NextResponse } from "next/server";
+import { Query } from "node-appwrite";
 import { z } from "zod";
-import { requireAuth } from "@/lib/appwrite/server";
+import { APPWRITE_CONFIG, CreditLedgerDoc } from "@/lib/appwrite/config";
+import { createAdminAppwrite, requireAuth } from "@/lib/appwrite/server";
 import { handleApiError } from "@/lib/api-error";
 import { sendOperatorAlert } from "@/lib/alerts";
 import { formatMicroUsd } from "@/lib/brand";
 import {
-  buildCreemOrderReferenceId,
-  getCreemCheckout,
-  resolveAuthoritativeCreditPack,
-  verifyCreemRedirectSignature,
-} from "@/lib/creem";
+  buildKelviqCheckoutReferenceId,
+  getKelviqCheckoutSession,
+  resolveKelviqTopUp,
+} from "@/lib/kelviq";
 import { applyLedgerTransaction } from "@/lib/ledger";
 import { checkRateLimit, createRateLimitResponse } from "@/lib/rate-limit";
 
 const verifySchema = z.object({
   checkoutId: z.string().min(4).max(128),
-  redirectQuery: z.string().max(2048).optional(),
 });
 
 /**
- * Authoritative server-side verification for completed Creem overlay or hosted checkouts.
- * Never trusts client callbacks alone: queries Creem's API directly, verifies
- * ownership (`metadata.user_id === ctx.userId`) and product -> credit pack mapping,
- * and idempotently credits the wallet using the canonical `creem_order_<id>` key.
+ * Authoritative server-side verification for completed Kelviq hosted checkouts.
+ * First checks if the `checkout.completed` webhook has already credited this session;
+ * otherwise queries Kelviq's API directly (`GET /api/v1/checkout/sessions/{id}/`),
+ * verifies account ownership and order status, and idempotently credits the wallet
+ * using the canonical `kelviq_checkout_<sessionId>` key.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -42,71 +43,33 @@ export async function POST(req: NextRequest) {
     }
 
     const body = verifySchema.parse(await req.json());
+    const referenceId = buildKelviqCheckoutReferenceId(body.checkoutId);
 
-    // If a hosted-checkout return query string with a signature is supplied, validate it first.
-    if (body.redirectQuery && body.redirectQuery.includes("signature=")) {
-      if (!verifyCreemRedirectSignature(body.redirectQuery)) {
-        return NextResponse.json(
-          { error: "Invalid checkout return signature" },
-          { status: 400 }
-        );
-      }
+    const { databases } = createAdminAppwrite();
+    const ledgerRes = await databases.listDocuments(
+      APPWRITE_CONFIG.databaseId,
+      APPWRITE_CONFIG.collections.creditLedger,
+      [
+        Query.equal("user_id", ctx.userId),
+        Query.equal("reference_id", referenceId),
+        Query.limit(1),
+      ]
+    );
+    const existingEntry = ledgerRes.documents[0] as unknown as
+      | CreditLedgerDoc
+      | undefined;
+    if (existingEntry) {
+      return NextResponse.json({
+        status: "completed",
+        credited: true,
+        duplicate: true,
+        addedMicroUsd: existingEntry.amount_micro_usd,
+        balanceMicroUsd: ctx.profile.balance_micro_usd,
+      });
     }
 
-    const checkout = await getCreemCheckout(body.checkoutId);
-    if (!checkout) {
-      return NextResponse.json(
-        { status: "pending", credited: false },
-        { status: 202 }
-      );
-    }
-
-    const metadata = checkout.metadata || {};
-    if (metadata.user_id !== ctx.userId) {
-      return NextResponse.json(
-        { error: "Checkout session does not belong to this account" },
-        { status: 403 }
-      );
-    }
-
-    const orderStatus = (checkout.order?.status || "").toLowerCase();
-    if (orderStatus === "refunded" || orderStatus === "canceled" || orderStatus === "cancelled") {
-      return NextResponse.json(
-        { error: `Checkout order is ${orderStatus} and cannot be credited` },
-        { status: 400 }
-      );
-    }
-
-    const isCompleted =
-      checkout.status === "completed" || orderStatus === "paid";
-
-    if (!isCompleted) {
-      return NextResponse.json(
-        {
-          status: checkout.status || "pending",
-          credited: false,
-          balanceMicroUsd: ctx.profile.balance_micro_usd,
-        },
-        { status: 202 }
-      );
-    }
-
-    const pack = resolveAuthoritativeCreditPack({
-      productId: checkout.product?.id,
-      packId: metadata.pack_id,
-    });
-
-    if (!pack) {
-      return NextResponse.json(
-        { error: "Unrecognized credit pack on checkout session" },
-        { status: 400 }
-      );
-    }
-
-    const orderId = checkout.order?.id?.trim();
-    if (!orderId) {
-      // Wait for Creem to attach the canonical order ID rather than falling back
-      // to checkout.id, which could diverge from the webhook's reference_id.
+    const session = await getKelviqCheckoutSession(body.checkoutId);
+    if (!session) {
       return NextResponse.json(
         {
           status: "pending",
@@ -117,29 +80,91 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const ownerId =
+      session.metadata?.user_id?.trim() ||
+      session.customer?.customerId?.trim() ||
+      "";
+    if (ownerId !== ctx.userId) {
+      return NextResponse.json(
+        { error: "Checkout session does not belong to this account" },
+        { status: 403 }
+      );
+    }
+
+    const sessionStatus = (session.status || "").toLowerCase();
+    const orderStatus = (session.order?.status || "").toUpperCase();
+    if (
+      orderStatus === "REFUNDED" ||
+      orderStatus === "PARTIAL_REFUND" ||
+      orderStatus === "CANCELED" ||
+      orderStatus === "CANCELLED"
+    ) {
+      return NextResponse.json(
+        {
+          error: `Checkout order is ${orderStatus.toLowerCase()} and cannot be credited`,
+        },
+        { status: 400 }
+      );
+    }
+
+    const isCompleted =
+      sessionStatus === "success" || orderStatus === "COMPLETE";
+    if (!isCompleted) {
+      return NextResponse.json(
+        {
+          status: sessionStatus || "pending",
+          credited: false,
+          balanceMicroUsd: ctx.profile.balance_micro_usd,
+        },
+        { status: 202 }
+      );
+    }
+
+    const subtotalUsd = session.order?.amountSubtotal
+      ? Number.parseFloat(session.order.amountSubtotal)
+      : session.data?.customAmount ?? undefined;
+    const subtotalCents =
+      typeof subtotalUsd === "number" &&
+      Number.isFinite(subtotalUsd) &&
+      subtotalUsd > 0
+        ? Math.round(subtotalUsd * 100)
+        : undefined;
+
+    const topup = resolveKelviqTopUp({
+      metadataAmountUsd: session.metadata?.amount_usd,
+      amountUnitsCents: subtotalCents,
+    });
+
+    if (!topup) {
+      return NextResponse.json(
+        { error: "Unrecognized credit top-up on Kelviq checkout session" },
+        { status: 400 }
+      );
+    }
+
     const result = await applyLedgerTransaction({
       userId: ctx.userId,
       type: "topup",
-      amountMicroUsd: pack.microUsd,
-      referenceId: buildCreemOrderReferenceId(orderId),
-      note: `Creem top-up (${pack.label})`,
+      amountMicroUsd: topup.amountMicroUsd,
+      referenceId,
+      note: `Kelviq top-up (${topup.label})`,
     });
 
     if (!result.duplicate) {
-      const amountLabel = formatMicroUsd(pack.microUsd);
+      const amountLabel = formatMicroUsd(topup.amountMicroUsd);
       void sendOperatorAlert({
         category: "revenue",
         severity: "info",
         icon: "💰",
         title: "Credit Top-Up Received",
-        subtitle: `+${amountLabel} via Creem`,
-        message: `${ctx.email} topped up ${amountLabel} (${pack.label}).`,
+        subtitle: `+${amountLabel} via Kelviq`,
+        message: `${ctx.email} topped up ${amountLabel}.`,
         fields: {
           User: ctx.email,
           Amount: `+${amountLabel}`,
           "New Balance": formatMicroUsd(result.balanceMicroUsd),
-          Pack: pack.label,
-          "Order ID": String(orderId),
+          "Session ID": body.checkoutId,
+          ...(session.order?.id ? { "Order ID": session.order.id } : {}),
         },
         fieldsFirst: true,
       }).catch(() => {});
@@ -149,9 +174,9 @@ export async function POST(req: NextRequest) {
       status: "completed",
       credited: true,
       duplicate: result.duplicate,
-      addedMicroUsd: pack.microUsd,
-      packLabel: pack.label,
-      orderId,
+      addedMicroUsd: topup.amountMicroUsd,
+      amountUsd: topup.amountUsd,
+      orderId: session.order?.id || undefined,
       balanceMicroUsd: result.balanceMicroUsd,
     });
   } catch (err) {

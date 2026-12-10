@@ -2,6 +2,7 @@ import React, { Suspense } from "react";
 import type { Metadata } from "next";
 import { getSafeErrorMessage } from "@/lib/api-error";
 import { BRAND } from "@/lib/brand";
+import { CUSTOM_DOCKER_ENABLED } from "@/lib/features";
 import type { PublicMarketplaceGpuNode } from "@/lib/lium/types";
 import {
   getCuratedTemplates,
@@ -68,7 +69,9 @@ export default async function BrowsePage() {
   } else {
     initialTemplatesWarning = getSafeErrorMessage(
       tplResult.reason,
-      "Curated templates could not be loaded. You can still deploy using a custom Docker image."
+      CUSTOM_DOCKER_ENABLED
+        ? "Curated templates could not be loaded. You can still deploy using a custom Docker image."
+        : "Curated templates could not be loaded. Please refresh and try again."
     );
   }
 

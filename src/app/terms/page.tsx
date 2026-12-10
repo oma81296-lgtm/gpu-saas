@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { BRAND } from "@/lib/brand";
+import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { LegalShell } from "@/components/legal-shell";
 
 export default function TermsPage() {
+  const mor = getActivePaymentProviderInfo();
   return (
     <LegalShell title="Terms of Service">
       <p>
@@ -36,14 +38,14 @@ export default function TermsPage() {
         <li>
           All orders, payments, global tax calculation/remittance (VAT, GST, and
           sales tax), and tax-compliant invoices are processed by our Merchant
-          of Record, <strong>Creem</strong> (<code>creem.io</code>), which
-          acts as the legal reseller of prepaid credit packs and may appear on
-          your payment statement.
+          of Record, <strong>{mor.name}</strong> (<code>{mor.domain}</code>),
+          which acts as the legal reseller of prepaid credit packs and may
+          appear on your payment statement.
         </li>
         <li>
           Listed credit pack prices ($10, $25, $50, $100 USD) are tax-exclusive;
-          applicable local taxes are calculated and displayed by Creem prior to
-          payment confirmation.
+          applicable local taxes are calculated and displayed by {mor.name}{" "}
+          prior to payment confirmation.
         </li>
         <li>
           Accounts start at $0.00 balance with no recurring subscriptions.
@@ -77,8 +79,10 @@ export default function TermsPage() {
           Acceptable Use &amp; Export Control Policy
         </Link>{" "}
         and all applicable export control and sanctions laws. Cryptocurrency
-        mining, illegal workloads, malware/DDoS, non-consensual synthetic media
-        / deepfakes, and access from embargoed jurisdictions are strictly
+        mining, adult or explicit/NSFW content, non-consensual synthetic media /
+        deepfakes, malware/DDoS, any illegal workloads—including when run
+        through pre-built or user-deployed templates such as ComfyUI or custom
+        Docker images—and access from embargoed jurisdictions are strictly
         prohibited and result in immediate account termination without refund.
       </p>
 

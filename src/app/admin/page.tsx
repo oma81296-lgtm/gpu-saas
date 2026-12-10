@@ -12,6 +12,7 @@ import {
   Info,
   Layers,
   LifeBuoy,
+  Lock,
   Megaphone,
   Pencil,
   Plus,
@@ -37,6 +38,7 @@ import { formatMicroUsd, formatUsd } from "@/lib/brand";
 import { useAuth } from "@/components/auth-provider";
 import { AdminShell, type AdminTabKey } from "@/components/admin/admin-shell";
 import { AdminPodsPanel } from "@/components/admin/admin-pods-panel";
+import { AdminGpuRequestsPanel } from "@/components/admin/admin-gpu-requests-panel";
 import { AdminSupportPanel } from "@/components/admin/admin-support-panel";
 import { Badge, Button, Card, Input, Label, Select } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -71,8 +73,10 @@ function extractApiError(
 }
 
 function sortRulesForDisplay(list: PricingRuleDoc[]): PricingRuleDoc[] {
+  const scopeRank = (s: PricingRuleDoc["scope"]) =>
+    s === "global" ? 0 : s === "storage" ? 1 : 2;
   return [...list].sort((a, b) => {
-    if (a.scope !== b.scope) return a.scope === "global" ? -1 : 1;
+    if (a.scope !== b.scope) return scopeRank(a.scope) - scopeRank(b.scope);
     const aEnabled = a.enabled !== false;
     const bEnabled = b.enabled !== false;
     if (aEnabled !== bEnabled) return aEnabled ? -1 : 1;
@@ -84,6 +88,7 @@ export default function AdminPage() {
   const { user, loading: authLoading, authFetch } = useAuth();
   const [tab, setTab] = useState<AdminTabKey>("overview");
   const [supportUnread, setSupportUnread] = useState(0);
+  const [pendingGpuRequests, setPendingGpuRequests] = useState(0);
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [rules, setRules] = useState<PricingRuleDoc[]>([]);
   const [templates, setTemplates] = useState<CuratedTemplateDoc[]>([]);
@@ -115,7 +120,7 @@ export default function AdminPage() {
 
   // New pricing rule form
   const [availableGpuModels, setAvailableGpuModels] = useState<LiveGpuModelSummary[]>([]);
-  const [newScope, setNewScope] = useState<"global" | "gpu_model">("gpu_model");
+  const [newScope, setNewScope] = useState<"global" | "gpu_model" | "storage">("gpu_model");
   const [newGpuModel, setNewGpuModel] = useState("");
   const [useCustomGpuModel, setUseCustomGpuModel] = useState(false);
   const [newMarkup, setNewMarkup] = useState("20");
@@ -168,7 +173,7 @@ export default function AdminPage() {
   const loadAll = useCallback(async () => {
     if (!userId || !isAdmin) return;
     try {
-      const [ovRes, prRes, tplRes, usRes, ntRes, alRes, qRes] = await Promise.all([
+      const [ovRes, prRes, tplRes, usRes, ntRes, alRes, qRes, gpuReqRes] = await Promise.all([
         authFetch("/api/admin/overview"),
         authFetch("/api/admin/pricing"),
         authFetch("/api/admin/templates"),
@@ -176,7 +181,12 @@ export default function AdminPage() {
         authFetch("/api/admin/notifications"),
         authFetch("/api/admin/alerts"),
         authFetch("/api/admin/users/quota"),
+        authFetch("/api/admin/gpu-requests?status=pending"),
       ]);
+      if (gpuReqRes.ok) {
+        const d = (await gpuReqRes.json()) as { counts?: { pending?: number } };
+        setPendingGpuRequests(d.counts?.pending || 0);
+      }
       if (ovRes.ok) setOverview((await ovRes.json()) as OverviewData);
       if (prRes.ok) {
         const d = (await prRes.json()) as {
@@ -241,11 +251,15 @@ export default function AdminPage() {
   }, [user?.role, user?.adminUnreadSupportCount]);
 
   const hasGlobalRule = rules.some((r) => r.scope === "global");
+  const hasStorageRule = rules.some((r) => r.scope === "storage");
   const hasEnabledGlobalRule = rules.some(
     (r) => r.scope === "global" && r.enabled !== false
   );
   const effectiveNewScope =
-    hasGlobalRule && newScope === "global" ? "gpu_model" : newScope;
+    (hasGlobalRule && newScope === "global") ||
+    (hasStorageRule && newScope === "storage")
+      ? "gpu_model"
+      : newScope;
 
   async function handleCreateRule(e: React.FormEvent) {
     e.preventDefault();
@@ -743,6 +757,7 @@ export default function AdminPage() {
       activeTab={tab}
       onTabChange={setTab}
       supportUnread={supportUnread}
+      pendingGpuRequests={pendingGpuRequests}
     >
       {!authLoading && (!user || user.role !== "admin") ? (
         <Card className="p-12 text-center space-y-3 max-w-lg mx-auto my-8">
@@ -782,6 +797,7 @@ export default function AdminPage() {
                 [
                   ["overview", "Overview", Activity],
                   ["pods", "Pods & Logs", Server],
+                  ["gpu_requests", "GPU Requests", Lock],
                   ["support", "Support", LifeBuoy],
                   ["pricing", "Pricing Rules", Sliders],
                   ["templates", "Templates", Layers],
@@ -803,12 +819,23 @@ export default function AdminPage() {
                       {supportUnread}
                     </span>
                   )}
+                  {key === "gpu_requests" && pendingGpuRequests > 0 && (
+                    <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-zinc-950">
+                      {pendingGpuRequests}
+                    </span>
+                  )}
                 </Button>
               ))}
             </div>
           </div>
 
           {tab === "pods" && <AdminPodsPanel />}
+
+          {tab === "gpu_requests" && (
+            <AdminGpuRequestsPanel
+              onPendingCountChange={setPendingGpuRequests}
+            />
+          )}
 
           {tab === "overview" && !overview && (
             <div className="space-y-6">
@@ -939,7 +966,9 @@ export default function AdminPage() {
               const key =
                 r.scope === "global"
                   ? "__global__"
-                  : `gpu:${(r.gpu_model || "").trim().toLowerCase()}`;
+                  : r.scope === "storage"
+                    ? "__storage__"
+                    : `gpu:${(r.gpu_model || "").trim().toLowerCase()}`;
               keyCounts.set(key, (keyCounts.get(key) || 0) + 1);
             }
             const activeRulesCount = rules.filter((r) => r.enabled !== false).length;
@@ -949,9 +978,9 @@ export default function AdminPage() {
                 <div className="flex items-start gap-2.5 rounded-lg border border-zinc-800 bg-zinc-900/50 px-4 py-3 text-xs text-zinc-400">
                   <Info className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
                   <p>
-                    <span className="text-zinc-200 font-medium">Global Default</span> applies to all GPU models without a specific override{" "}
-                    <span className="text-zinc-200 font-medium">and</span> sets the markup for{" "}
-                    <span className="text-zinc-200 font-medium">Persistent Volumes &amp; Backups</span>.
+                    <span className="text-zinc-200 font-medium">Global Default</span> applies to all GPU models without a specific override, and is used as the fallback for{" "}
+                    <span className="text-zinc-200 font-medium">Persistent Volumes &amp; Backups</span> unless a dedicated{" "}
+                    <span className="text-zinc-200 font-medium">Storage &amp; Volumes</span> rule is enabled.
                     Rule changes apply immediately to marketplace pricing and new pod deployments; already-running pods keep their launch rate.
                   </p>
                 </div>
@@ -979,10 +1008,17 @@ export default function AdminPage() {
                         <Select
                           value={effectiveNewScope}
                           onChange={(e) =>
-                            setNewScope(e.target.value as "global" | "gpu_model")
+                            setNewScope(
+                              e.target.value as "global" | "gpu_model" | "storage"
+                            )
                           }
                         >
                           <option value="gpu_model">Per GPU Model</option>
+                          <option value="storage" disabled={hasStorageRule}>
+                            {hasStorageRule
+                              ? "Storage & Volumes (already exists)"
+                              : "Storage & Volumes"}
+                          </option>
                           <option value="global" disabled={hasGlobalRule}>
                             {hasGlobalRule
                               ? "Global Default (already exists)"
@@ -1116,7 +1152,9 @@ export default function AdminPage() {
                           const ruleKey =
                             r.scope === "global"
                               ? "__global__"
-                              : `gpu:${(r.gpu_model || "").trim().toLowerCase()}`;
+                              : r.scope === "storage"
+                                ? "__storage__"
+                                : `gpu:${(r.gpu_model || "").trim().toLowerCase()}`;
                           const isDuplicate = (keyCounts.get(ruleKey) || 0) > 1;
                           const liveMatch =
                             r.scope === "gpu_model" && r.gpu_model
@@ -1137,6 +1175,10 @@ export default function AdminPage() {
                                   {r.scope === "global" ? (
                                     <span className="font-semibold text-white min-w-[110px]">
                                       Global Default
+                                    </span>
+                                  ) : r.scope === "storage" ? (
+                                    <span className="font-semibold text-white min-w-[110px]">
+                                      Storage &amp; Volumes
                                     </span>
                                   ) : (
                                     <div className="flex items-center gap-1.5">
@@ -1193,7 +1235,9 @@ export default function AdminPage() {
                                   >
                                     {r.scope === "global"
                                       ? "Global Default"
-                                      : `GPU: ${r.gpu_model || "(missing model)"}`}
+                                      : r.scope === "storage"
+                                        ? "Storage & Volumes"
+                                        : `GPU: ${r.gpu_model || "(missing model)"}`}
                                   </span>
                                   <Badge variant={isEnabled ? "emerald" : "default"}>
                                     {isEnabled ? "Active" : "Disabled"}
@@ -1863,7 +1907,7 @@ export default function AdminPage() {
                     {[
                       {
                         label: "💰 Revenue / Credit Top-Ups",
-                        desc: "Instant ping on Creem payment success",
+                        desc: "Instant ping on payment success",
                         checked: alertRevenueTopups,
                         onChange: setAlertRevenueTopups,
                       },
@@ -1920,7 +1964,7 @@ export default function AdminPage() {
                 </Button>
                 {alerts && (
                   <p className="text-[11px] text-zinc-500">
-                    Used by <code>meter-pods</code>, <code>reconcile-and-alert</code>, Creem webhooks, support tickets, and daily cron <code>POST /api/internal/daily-digest</code>.
+                    Used by <code>meter-pods</code>, <code>reconcile-and-alert</code>, payment webhooks, support tickets, and daily cron <code>POST /api/internal/daily-digest</code>.
                   </p>
                 )}
               </form>

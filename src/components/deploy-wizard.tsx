@@ -38,6 +38,7 @@ import type {
 import type { PublicCuratedTemplateDoc } from "@/lib/public-docs";
 import type { PublicMarketplaceGpuNode } from "@/lib/lium/types";
 import { formatMicroUsd, formatUsd, usdToMicroUsd } from "@/lib/brand";
+import { CUSTOM_DOCKER_ENABLED } from "@/lib/features";
 import { useAuth } from "./auth-provider";
 import { useTopUp } from "./topup-provider";
 import { Badge, Button, Input, Label, Select, Textarea } from "./ui/primitives";
@@ -169,6 +170,7 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
   const [podName, setPodName] = useState("");
   const [gpuCount, setGpuCount] = useState(1);
   const [mode, setMode] = useState<"curated" | "custom">("curated");
+  const activeMode = CUSTOM_DOCKER_ENABLED ? mode : "curated";
   const [templateCategory, setTemplateCategory] = useState<
     "all" | "ai_app" | "base" | "notebook"
   >("all");
@@ -375,7 +377,7 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
 
   const step1Valid =
     !podNameError &&
-    (mode === "curated"
+    (activeMode === "curated"
       ? Boolean(selectedTemplate)
       : customImage.trim().length > 0);
 
@@ -464,7 +466,7 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
       const envVars = buildEnvRecord();
 
       const payload =
-        mode === "curated"
+        activeMode === "curated"
           ? {
               executorId: node.id,
               podName: podNameTrimmed,
@@ -544,7 +546,7 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
   }
 
   const activePorts =
-    mode === "curated"
+    activeMode === "curated"
       ? parsePortList(selectedTemplate?.default_ports || "22,8888")
       : customPortList;
   const activeEnvCount = Object.keys(buildEnvRecord()).length;
@@ -770,40 +772,44 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
                       Runtime Environment
                     </h3>
                     <p className="text-xs text-zinc-400">
-                      Pick a pre-configured 1-click template or bring your own Docker image.
+                      {CUSTOM_DOCKER_ENABLED
+                        ? "Pick a pre-configured 1-click template or bring your own Docker image."
+                        : "Pick a pre-configured 1-click template with full root SSH access."}
                     </p>
                   </div>
 
                   {/* Mode Switcher */}
-                  <div className="inline-grid grid-cols-2 gap-1 rounded-xl bg-zinc-900 p-1 border border-zinc-800 self-start sm:self-auto">
-                    <button
-                      type="button"
-                      onClick={() => setMode("curated")}
-                      className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                        mode === "curated"
-                          ? "bg-zinc-800 text-white shadow-sm"
-                          : "text-zinc-400 hover:text-white"
-                      }`}
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
-                      Curated Templates
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMode("custom")}
-                      className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                        mode === "custom"
-                          ? "bg-zinc-800 text-white shadow-sm"
-                          : "text-zinc-400 hover:text-white"
-                      }`}
-                    >
-                      <Container className="h-3.5 w-3.5 text-cyan-400" />
-                      Custom Docker
-                    </button>
-                  </div>
+                  {CUSTOM_DOCKER_ENABLED && (
+                    <div className="inline-grid grid-cols-2 gap-1 rounded-xl bg-zinc-900 p-1 border border-zinc-800 self-start sm:self-auto">
+                      <button
+                        type="button"
+                        onClick={() => setMode("curated")}
+                        className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                          activeMode === "curated"
+                            ? "bg-zinc-800 text-white shadow-sm"
+                            : "text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                        Curated Templates
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMode("custom")}
+                        className={`flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                          activeMode === "custom"
+                            ? "bg-zinc-800 text-white shadow-sm"
+                            : "text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        <Container className="h-3.5 w-3.5 text-cyan-400" />
+                        Custom Docker
+                      </button>
+                    </div>
+                  )}
                 </div>
 
-                {mode === "curated" ? (
+                {activeMode === "curated" ? (
                   <div className="space-y-3">
                     {/* Category Filter Pills */}
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1673,8 +1679,7 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
                                 <span className="font-mono font-semibold">
                                   {formatMicroUsd(shortfallMicro)}
                                 </span>{" "}
-                                to meet the 30-min launch buffer. Your wizard
-                                configuration will stay open.
+                                to meet the 30-min launch buffer.
                               </p>
                               <Button
                                 type="button"
@@ -1685,7 +1690,7 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
                                     minRecommendedMicroUsd: shortfallMicro,
                                     reason: `Add at least ${formatMicroUsd(
                                       shortfallMicro
-                                    )} to deploy ${gpuCount}x ${node.gpuModel}. Your pod configuration stays open.`,
+                                    )} to deploy ${gpuCount}x ${node.gpuModel}.`,
                                   })
                                 }
                               >
@@ -1787,7 +1792,7 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
                     minRecommendedMicroUsd: shortfallMicro,
                     reason: `Add at least ${formatMicroUsd(
                       shortfallMicro
-                    )} to deploy ${gpuCount}x ${node.gpuModel}. Your pod configuration stays open.`,
+                    )} to deploy ${gpuCount}x ${node.gpuModel}.`,
                   })
                 }
               >

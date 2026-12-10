@@ -16,7 +16,6 @@ import {
   KeySquare,
   LayoutDashboard,
   LifeBuoy,
-  LogIn,
   Plus,
   Server,
 } from "lucide-react";
@@ -41,7 +40,6 @@ import { Separator } from "./ui/separator";
 import {
   Sidebar,
   SidebarContent,
-  SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
   SidebarGroupLabel,
@@ -481,35 +479,6 @@ export function AppShell({
             </SidebarGroupContent>
           </SidebarGroup>
         </SidebarContent>
-
-        {!user && (
-          <SidebarFooter className="border-t border-zinc-800/80 p-2 space-y-2">
-            <div className="flex flex-col gap-2 group-data-[collapsible=icon]:hidden">
-              <Link href="/login">
-                <Button variant="secondary" size="sm" className="w-full">
-                  Sign in
-                </Button>
-              </Link>
-              <Link href="/register">
-                <Button size="sm" className="w-full">
-                  Get Started
-                </Button>
-              </Link>
-            </div>
-            <SidebarMenu className="hidden group-data-[collapsible=icon]:flex">
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  render={<Link href="/login" />}
-                  tooltip="Sign in"
-                  className="text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
-                >
-                  <LogIn />
-                  <span>Sign in</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarFooter>
-        )}
         <SidebarRail />
       </Sidebar>
 
