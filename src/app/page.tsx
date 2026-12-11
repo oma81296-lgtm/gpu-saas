@@ -30,10 +30,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { LandingHeader } from "@/components/landing-header";
 import { CUSTOM_DOCKER_ENABLED } from "@/lib/features";
 import { LandingHero } from "@/components/landing-hero";
+import {
+  LandingAccountCta,
+  LandingFaqSection,
+  LandingQuickstartCard,
+  LandingTopUpCta,
+} from "@/components/landing-interactive";
 import { SiteFooter } from "@/components/site-footer";
 import { cn } from "@/lib/utils";
 
-export const dynamic = "force-dynamic";
+export const revalidate = 60;
 
 interface StartingGpuModel {
   gpuModel: string;
@@ -119,7 +125,7 @@ async function getStartingPrices(): Promise<StartingGpuModel[]> {
 
 function LiveInventorySkeleton() {
   return (
-    <section className="mt-16" aria-label="Loading live GPU inventory">
+    <section className="mt-16" aria-label="Loading available GPU inventory">
       <div className="flex items-center justify-between mb-4">
         <Skeleton className="h-4 w-48" />
         <Skeleton className="h-4 w-28" />
@@ -157,7 +163,7 @@ async function LiveInventorySection() {
             id="live-inventory-heading"
             className="text-sm font-medium uppercase tracking-wider text-zinc-400"
           >
-            Live Secure-Tier Inventory
+            Available Now
           </h2>
         </div>
         <Link
@@ -207,7 +213,7 @@ async function LiveInventorySection() {
               Real-time Secure-tier GPU availability
             </p>
             <p className="text-xs text-zinc-400">
-              Browse the live marketplace to inspect current NVIDIA H100, H200,
+              Browse the marketplace to inspect current NVIDIA H100, H200,
               B200, and RTX 4090/5090 pricing and availability.
             </p>
           </div>
@@ -279,8 +285,9 @@ export default function HomePage() {
                 Strict Prepaid Control
               </h3>
               <p className="text-sm text-zinc-400">
-                Fund your wallet with prepaid packs ($10–$100), metered per
-                second with automatic low-balance warnings and auto-stop at $0.
+                Fund your wallet with any prepaid amount (${TOPUP_MIN_USD}–$
+                {TOPUP_MAX_USD.toLocaleString()}), metered per second with
+                automatic low-balance warnings and auto-stop at $0.
               </p>
             </Card>
 
@@ -293,7 +300,7 @@ export default function HomePage() {
               </h3>
               <p className="text-sm text-zinc-400">
                 Manage SSH keys, copy direct SSH commands, open Jupyter/HTTP
-                endpoints, reboot containers, and trigger live GPU resets.
+                endpoints, reboot containers, and trigger GPU resets.
               </p>
             </Card>
 
@@ -328,11 +335,12 @@ export default function HomePage() {
                 <KeyRound className="h-5 w-5" />
               </div>
               <h3 className="text-base font-semibold text-white">
-                Programmatic API &amp; Scoped Keys
+                Personal MCP Keys &amp; OAuth 2.1
               </h3>
               <p className="text-sm text-zinc-400">
-                Automate GPU provisioning, remote command execution, and billing
-                checks from CI pipelines or scripts using scoped API keys.
+                Authenticate MCP clients seamlessly via OAuth 2.1 or personal
+                bearer keys with configurable expiration and one-click
+                revocation.
               </p>
             </Card>
           </div>
@@ -359,13 +367,13 @@ export default function HomePage() {
                 step: "01",
                 icon: Wallet,
                 title: "Top up prepaid credits",
-                body: "Add a $10–$100 credit pack to your wallet. Billing stops automatically if your balance reaches $0.",
+                body: `Add $${TOPUP_MIN_USD}–$${TOPUP_MAX_USD.toLocaleString()} in prepaid credits to your wallet. Billing stops automatically if your balance reaches $0.`,
               },
               {
                 step: "02",
                 icon: Cpu,
                 title: "Pick a Secure-tier GPU",
-                body: "Filter live H100, H200, B200, and RTX 4090/5090 nodes by VRAM, price, and reliability score.",
+                body: "Filter H100, H200, B200, and RTX 4090/5090 nodes by VRAM, price, and reliability score.",
               },
               {
                 step: "03",
@@ -424,10 +432,10 @@ export default function HomePage() {
               </p>
             </div>
             <Link
-              href="/browse"
+              href="/pricing"
               className="inline-flex items-center gap-1 text-xs font-medium text-emerald-400 hover:text-emerald-300 transition-colors"
             >
-              Compare live hourly GPU rates
+              View full pricing &amp; GPU rates
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
@@ -466,18 +474,11 @@ export default function HomePage() {
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                       <span>Per-second metering</span>
                     </div>
-                    <Link
-                      href="/register"
-                      className={cn(
-                        buttonVariants({
-                          variant: isPopular ? "default" : "outline",
-                          size: "sm",
-                        }),
-                        "w-full mt-2"
-                      )}
-                    >
-                      Get started
-                    </Link>
+                    <LandingTopUpCta
+                      usd={preset.usd}
+                      tier={preset.tier}
+                      isPopular={Boolean(isPopular)}
+                    />
                   </div>
                 </Card>
               );
@@ -501,19 +502,26 @@ export default function HomePage() {
                 id="developers-heading"
                 className="text-2xl font-bold tracking-tight text-white sm:text-3xl"
               >
-                Control your GPU fleet from your terminal or AI agent
+                Control your GPU fleet directly from your AI agent
               </h2>
               <p className="text-sm text-zinc-400 leading-relaxed sm:text-base">
-                {BRAND.name} ships with a standards-compliant MCP server,
-                machine-readable documentation at{" "}
+                {BRAND.name} ships with a standards-compliant Remote MCP server
+                and machine-readable documentation at{" "}
                 <code className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-xs text-zinc-200">
                   /llms.txt
-                </code>
-                , and a clean REST API so you can script training jobs or let
-                coding agents spin up and tear down GPUs safely within your
+                </code>{" "}
+                so coding agents like Claude and Cursor can quote GPUs, deploy
+                pods, run commands, and tear them down safely within your
                 prepaid budget.
               </p>
               <div className="flex flex-wrap gap-3 pt-1">
+                <Link
+                  href="/mcp"
+                  className={buttonVariants({ variant: "default", size: "sm" })}
+                >
+                  Explore Remote MCP
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
                 {docsLink.external ? (
                   <a
                     href={docsLink.href}
@@ -529,58 +537,52 @@ export default function HomePage() {
                     Read Documentation
                   </Link>
                 )}
-                <Link
+                <a
                   href="/llms.txt"
                   className={buttonVariants({ variant: "ghost", size: "sm" })}
                 >
                   View llms.txt
                   <ArrowRight className="h-3.5 w-3.5" />
-                </Link>
+                </a>
               </div>
             </div>
 
-            <div className="rounded-xl border border-zinc-800 bg-zinc-950/90 p-5 font-mono text-xs text-zinc-300 space-y-3 overflow-x-auto">
-              <div className="flex items-center justify-between text-[11px] text-zinc-500 border-b border-zinc-800/80 pb-2">
-                <span>MCP &amp; REST Quickstart</span>
-                <span>OAuth 2.1 / Bearer Key</span>
-              </div>
-              <pre className="leading-relaxed text-zinc-300">
-                <code>{`# Connect your AI agent via MCP
-Endpoint: ${BRAND.appUrl.replace(/\/$/, "")}/api/mcp
-
-# Or query live GPUs from the CLI
-curl -s ${BRAND.appUrl.replace(/\/$/, "")}/api/gpus | jq '.nodes[0]'
-
-# SSH straight into a running pod
-ssh -p 22041 root@gpu-node.example`}</code>
-              </pre>
-            </div>
+            <LandingQuickstartCard appUrl={BRAND.appUrl} />
           </Card>
         </section>
 
+        {/* Frequently Asked Questions */}
+        <LandingFaqSection />
+
         {/* Bottom CTA */}
-        <section className="mt-24 text-center">
+        <section
+          className="mt-24 text-center"
+          aria-labelledby="bottom-cta-heading"
+        >
           <Card className="p-8 sm:p-12 border-emerald-500/30 bg-gradient-to-b from-zinc-900/80 to-zinc-950 space-y-5">
-            <h2 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            <h2
+              id="bottom-cta-heading"
+              className="text-2xl font-bold tracking-tight text-white sm:text-3xl"
+            >
               Ready to launch your next GPU pod?
             </h2>
             <p className="mx-auto max-w-xl text-sm text-zinc-400 sm:text-base">
-              Create a free account in seconds, browse live Secure-tier
+              Create a free account in seconds, browse Secure-tier
               inventory, and only pay for the exact seconds your workload runs.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-              <Link
-                href="/register"
-                className={buttonVariants({ variant: "default", size: "lg" })}
-              >
-                Create Free Account
-                <ArrowRight className="h-4 w-4" />
-              </Link>
+              <LandingAccountCta
+                variant="default"
+                size="lg"
+                signedOutLabel="Create Free Account"
+                signedInLabel="Go to Console"
+                showArrow
+              />
               <Link
                 href="/browse"
                 className={buttonVariants({ variant: "outline", size: "lg" })}
               >
-                Explore Live GPUs
+                Explore GPUs
               </Link>
             </div>
           </Card>

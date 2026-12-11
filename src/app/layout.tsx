@@ -19,7 +19,7 @@ const geistMono = Geist_Mono({
 
 const siteTitle = `${BRAND.name} — ${BRAND.tagline}`;
 const siteDescription =
-  "Deploy dedicated Secure-tier NVIDIA H100, H200, B200, and RTX 4090/5090 GPU pods with one-click AI templates, MCP/API automation, and per-second prepaid billing.";
+  "Deploy dedicated Secure-tier NVIDIA H100, H200, B200, and RTX 4090/5090 GPU pods with one-click AI templates, native MCP automation, and per-second prepaid billing.";
 
 function resolveMetadataBase(): URL {
   try {

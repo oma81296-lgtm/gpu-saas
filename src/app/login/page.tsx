@@ -1,6 +1,7 @@
 "use client";
 
 import React, { Suspense, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
@@ -16,6 +17,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  LogOut,
   Mail,
   ShieldCheck,
   Terminal,
@@ -58,16 +60,58 @@ const PLATFORM_HIGHLIGHTS = [
   },
 ] as const;
 
+function formatLoginError(err: unknown): string {
+  const code =
+    typeof err === "object" && err !== null && "type" in err
+      ? String((err as { type?: unknown }).type)
+      : "";
+  const rawMessage = err instanceof Error ? err.message : "";
+  const lower = rawMessage.toLowerCase();
+
+  if (
+    code === "user_invalid_credentials" ||
+    lower.includes("invalid credentials")
+  ) {
+    return "Invalid email or password. Please check your credentials and try again.";
+  }
+  if (
+    code === "general_rate_limit_exceeded" ||
+    lower.includes("rate limit")
+  ) {
+    return "Too many sign-in attempts. Please wait a moment and try again.";
+  }
+  if (code === "user_blocked" || lower.includes("blocked")) {
+    return "This account has been suspended. Please contact support for assistance.";
+  }
+  if (lower.includes("failed to fetch") || lower.includes("networkerror")) {
+    return "Network error while contacting the authentication server. Please check your connection and try again.";
+  }
+  return rawMessage || "Invalid email or password. Please try again.";
+}
+
+function isActiveSessionError(err: unknown): boolean {
+  const code =
+    typeof err === "object" && err !== null && "type" in err
+      ? String((err as { type?: unknown }).type)
+      : "";
+  const lower = err instanceof Error ? err.message.toLowerCase() : "";
+  return (
+    code === "user_session_already_exists" || lower.includes("session is active")
+  );
+}
+
 function BrandShowcasePanel() {
   return (
     <aside className="relative hidden lg:flex lg:w-[54%] xl:w-[56%] flex-col justify-between overflow-hidden border-r border-zinc-800/80 bg-zinc-950 p-10 xl:p-14">
       {/* Bespoke GPU Hardware Backdrop Image */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
+      <Image
         src="/images/hero-gpu-bg.jpg"
         alt=""
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-45 contrast-110 dark:opacity-65 dark:contrast-100 transition-opacity duration-500"
+        fill
+        priority
+        sizes="(min-width: 1024px) 56vw, 0px"
+        className="pointer-events-none object-cover object-center opacity-45 contrast-110 dark:opacity-65 dark:contrast-100 transition-opacity duration-500"
       />
       {/* Balanced Contrast Scrim */}
       <div
@@ -229,7 +273,13 @@ function BrandShowcasePanel() {
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, loading: authLoading, mfaRequired, refreshProfile } = useAuth();
+  const {
+    user,
+    loading: authLoading,
+    mfaRequired,
+    refreshProfile,
+    logout,
+  } = useAuth();
 
   const rawNext = searchParams.get("next") || "";
   const safeNext = sanitizeNextPath(rawNext, "/console");
@@ -237,33 +287,79 @@ function LoginForm() {
   const oauthErrorParam = searchParams.get("error");
   const oauthProviderParam = searchParams.get("provider");
 
+  const oauthErrorKey = oauthErrorParam
+    ? `${oauthErrorParam}:${oauthProviderParam || ""}`
+    : null;
+  const oauthErrorMessage = getOAuthErrorMessage(
+    oauthErrorParam,
+    oauthProviderParam
+  );
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [oauthLoading, setOauthLoading] = useState<OAuthProviderId | null>(null);
-  const [formError, setFormError] = useState<string | null>(
-    getOAuthErrorMessage(oauthErrorParam, oauthProviderParam)
+  const [formError, setFormError] = useState<string | null>(null);
+  const [dismissedOAuthKey, setDismissedOAuthKey] = useState<string | null>(
+    null
   );
+
+  const activeError =
+    formError ??
+    (oauthErrorKey && dismissedOAuthKey !== oauthErrorKey
+      ? oauthErrorMessage
+      : null);
+
+  function clearError() {
+    setFormError(null);
+    if (oauthErrorKey) {
+      setDismissedOAuthKey(oauthErrorKey);
+    }
+  }
+
+  async function handleSignOut() {
+    setSigningOut(true);
+    clearError();
+    try {
+      await logout();
+      toast.success("Signed out. You can now sign in with another account.");
+    } catch {
+      toast.error("Could not sign out. Please try again.");
+    } finally {
+      setSigningOut(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    setFormError(null);
+    clearError();
 
     if (!isAppwriteClientConfigured()) {
-      const msg =
-        "Configure NEXT_PUBLIC_APPWRITE_PROJECT_ID in .env.local first.";
-      setFormError(msg);
-      toast.error(msg);
+      setFormError(
+        "Configure NEXT_PUBLIC_APPWRITE_PROJECT_ID in .env.local first."
+      );
       return;
     }
 
     setSubmitting(true);
     try {
       const account = getBrowserAccount();
-      await account.createEmailPasswordSession(email.trim(), password);
-      const status = await refreshProfile();
+      const trimmedEmail = email.trim();
+      try {
+        await account.createEmailPasswordSession(trimmedEmail, password);
+      } catch (err) {
+        if (isActiveSessionError(err)) {
+          await account.deleteSession("current").catch(() => {});
+          await account.createEmailPasswordSession(trimmedEmail, password);
+        } else {
+          throw err;
+        }
+      }
+
+      const status = await refreshProfile({ force: true });
       if (status === "mfa_required") {
         toast.info("Enter your 2FA verification code to finish signing in.");
         router.push(
@@ -273,15 +369,18 @@ function LoginForm() {
         );
         return;
       }
+
+      if (status !== "authenticated") {
+        setFormError(
+          `Signed in, but we couldn't load your ${BRAND.name} profile. Please try again.`
+        );
+        return;
+      }
+
       toast.success("Welcome back!");
       router.push(safeNext);
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : "Invalid email or password. Please try again.";
-      setFormError(msg);
-      toast.error(msg);
+      setFormError(formatLoginError(err));
     } finally {
       setSubmitting(false);
     }
@@ -293,7 +392,7 @@ function LoginForm() {
     }
   }
 
-  const isBusy = submitting || oauthLoading !== null;
+  const isBusy = submitting || signingOut || oauthLoading !== null;
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col lg:flex-row">
@@ -331,8 +430,8 @@ function LoginForm() {
         <div className="mx-auto w-full max-w-[400px] py-10">
           {/* Pending 2FA Verification Banner */}
           {!authLoading && mfaRequired && (
-            <div className="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex items-center justify-between gap-3">
-              <div className="min-w-0">
+            <div className="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium text-amber-300">
                   2FA verification required
                 </p>
@@ -340,28 +439,45 @@ function LoginForm() {
                   Complete two-factor verification to unlock your session.
                 </p>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() =>
-                  router.push(
-                    safeNext !== "/console"
-                      ? `/mfa-challenge?next=${encodeURIComponent(safeNext)}`
-                      : "/mfa-challenge"
-                  )
-                }
-                className="shrink-0"
-              >
-                Verify 2FA
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={isBusy}
+                  onClick={handleSignOut}
+                  className="text-zinc-300 hover:text-white"
+                >
+                  {signingOut ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <LogOut className="h-3.5 w-3.5" />
+                  )}
+                  Sign out
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() =>
+                    router.push(
+                      safeNext !== "/console"
+                        ? `/mfa-challenge?next=${encodeURIComponent(safeNext)}`
+                        : "/mfa-challenge"
+                    )
+                  }
+                >
+                  Verify 2FA
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
           )}
 
           {/* Active Session Quick-Continue Banner */}
           {!authLoading && user && (
-            <div className="mb-6 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 flex items-center justify-between gap-3">
-              <div className="min-w-0">
+            <div className="mb-6 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
                 <p className="text-xs font-medium text-emerald-300">
                   Signed in as {user.email}
                 </p>
@@ -369,15 +485,32 @@ function LoginForm() {
                   Your session is active. Continue straight to the console.
                 </p>
               </div>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => router.push(safeNext)}
-                className="shrink-0"
-              >
-                Continue
-                <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={isBusy}
+                  onClick={handleSignOut}
+                  className="text-zinc-300 hover:text-white"
+                >
+                  {signingOut ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <LogOut className="h-3.5 w-3.5" />
+                  )}
+                  Sign out
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={() => router.push(safeNext)}
+                >
+                  Continue
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
           )}
 
@@ -399,16 +532,16 @@ function LoginForm() {
           </div>
 
           {/* Inline Error Alert */}
-          {formError && (
+          {activeError && (
             <div
               role="alert"
               className="mt-5 flex items-start gap-2.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-3 text-xs text-red-400"
             >
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <p className="flex-1 leading-relaxed">{formError}</p>
+              <p className="flex-1 leading-relaxed">{activeError}</p>
               <button
                 type="button"
-                onClick={() => setFormError(null)}
+                onClick={clearError}
                 aria-label="Dismiss error"
                 className="shrink-0 rounded p-0.5 text-red-400/80 hover:text-red-300 cursor-pointer"
               >
@@ -422,10 +555,10 @@ function LoginForm() {
             <OAuthButtons
               source="login"
               next={safeNext}
-              disabled={submitting}
+              disabled={submitting || signingOut}
               onError={(msg) => setFormError(msg)}
               onLoadingChange={(p) => {
-                if (p) setFormError(null);
+                if (p) clearError();
                 setOauthLoading(p);
               }}
             />
@@ -468,13 +601,13 @@ function LoginForm() {
                   name="email"
                   type="email"
                   autoComplete="email"
-                  autoFocus
                   required
                   disabled={isBusy}
+                  aria-invalid={Boolean(activeError)}
                   value={email}
                   onChange={(e) => {
                     setEmail(e.target.value);
-                    if (formError) setFormError(null);
+                    if (activeError) clearError();
                   }}
                   placeholder="you@company.com"
                   className="h-10 pl-9 bg-zinc-900/40 border-zinc-800 focus-visible:border-emerald-500/60"
@@ -492,7 +625,11 @@ function LoginForm() {
                 </Label>
                 <div className="flex items-center gap-2.5">
                   {capsLockOn && (
-                    <span className="text-[11px] font-medium text-amber-400">
+                    <span
+                      role="status"
+                      aria-live="polite"
+                      className="text-[11px] font-medium text-amber-400"
+                    >
                       Caps Lock is on
                     </span>
                   )}
@@ -517,21 +654,24 @@ function LoginForm() {
                   autoComplete="current-password"
                   required
                   disabled={isBusy}
+                  aria-invalid={Boolean(activeError)}
                   value={password}
                   onKeyUp={handlePasswordKeyEvent}
                   onKeyDown={handlePasswordKeyEvent}
                   onChange={(e) => {
                     setPassword(e.target.value);
-                    if (formError) setFormError(null);
+                    if (activeError) clearError();
                   }}
                   placeholder="Enter your password"
                   className="h-10 pl-9 pr-10 bg-zinc-900/40 border-zinc-800 focus-visible:border-emerald-500/60"
                 />
                 <button
                   type="button"
+                  disabled={isBusy}
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? "Hide password" : "Show password"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+                  aria-pressed={showPassword}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-500 hover:text-zinc-200 disabled:pointer-events-none disabled:opacity-50 transition-colors cursor-pointer"
                 >
                   {showPassword ? (
                     <EyeOff className="h-4 w-4" />

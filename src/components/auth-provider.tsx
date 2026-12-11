@@ -58,7 +58,7 @@ interface AuthContextValue {
   loading: boolean;
   configured: boolean;
   mfaRequired: boolean;
-  refreshProfile: () => Promise<AuthRefreshResult>;
+  refreshProfile: (options?: { force?: boolean }) => Promise<AuthRefreshResult>;
   logout: () => Promise<void>;
   authFetch: (input: string, init?: RequestInit) => Promise<Response>;
 }
@@ -70,6 +70,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [mfaRequired, setMfaRequired] = useState(false);
   const [loading, setLoading] = useState(true);
   const inFlightRefreshRef = useRef<Promise<AuthRefreshResult> | null>(null);
+  const refreshSeqRef = useRef(0);
   const configured = isAppwriteClientConfigured();
 
   const authFetch = useCallback(async (input: string, init?: RequestInit) => {
@@ -91,80 +92,105 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const refreshProfile = useCallback((): Promise<AuthRefreshResult> => {
-    if (inFlightRefreshRef.current) {
-      return inFlightRefreshRef.current;
-    }
-
-    const promise = (async (): Promise<AuthRefreshResult> => {
-      if (!configured) {
-        setUser(null);
-        setMfaRequired(false);
-        setLoading(false);
-        return "unauthenticated";
+  const refreshProfile = useCallback(
+    (options?: { force?: boolean }): Promise<AuthRefreshResult> => {
+      if (!options?.force && inFlightRefreshRef.current) {
+        return inFlightRefreshRef.current;
       }
-      try {
-        const account = getBrowserAccount();
-        // Enforce 3-day max session lifetime based on session age (without rejecting
-        // brand-new sessions if Appwrite's project-level session TTL exceeds 3 days)
-        const MAX_SESSION_MS = 3 * 24 * 60 * 60 * 1000;
-        const session = await account.getSession("current");
-        const createdAtMs = new Date(session.$createdAt).getTime();
-        const nowMs = Date.now();
-        if (Number.isFinite(createdAtMs) && nowMs - createdAtMs > MAX_SESSION_MS) {
-          await account.deleteSession("current");
-          setUser(null);
-          setMfaRequired(false);
+
+      const seq = ++refreshSeqRef.current;
+
+      const promise = (async (): Promise<AuthRefreshResult> => {
+        if (!configured) {
+          if (refreshSeqRef.current === seq) {
+            setUser(null);
+            setMfaRequired(false);
+            setLoading(false);
+          }
           return "unauthenticated";
         }
-
         try {
-          await account.get();
+          const account = getBrowserAccount();
+          // Enforce 3-day max session lifetime based on session age (without rejecting
+          // brand-new sessions if Appwrite's project-level session TTL exceeds 3 days)
+          const MAX_SESSION_MS = 3 * 24 * 60 * 60 * 1000;
+          const session = await account.getSession("current");
+          const createdAtMs = new Date(session.$createdAt).getTime();
+          const nowMs = Date.now();
+          if (Number.isFinite(createdAtMs) && nowMs - createdAtMs > MAX_SESSION_MS) {
+            await account.deleteSession("current");
+            if (refreshSeqRef.current === seq) {
+              setUser(null);
+              setMfaRequired(false);
+            }
+            return "unauthenticated";
+          }
+
+          try {
+            await account.get();
+          } catch (err) {
+            if (isMfaRequiredError(err)) {
+              if (refreshSeqRef.current === seq) {
+                setUser(null);
+                setMfaRequired(true);
+              }
+              return "mfa_required";
+            }
+            throw err;
+          }
+
+          const res = await authFetch("/api/me");
+          if (res.ok) {
+            const data = (await res.json()) as { user: SessionUser };
+            if (refreshSeqRef.current === seq) {
+              setUser(data.user);
+              setMfaRequired(false);
+            }
+            return "authenticated";
+          } else {
+            if (refreshSeqRef.current === seq) {
+              setUser(null);
+              setMfaRequired(false);
+            }
+            return "unauthenticated";
+          }
         } catch (err) {
           if (isMfaRequiredError(err)) {
-            setUser(null);
-            setMfaRequired(true);
+            if (refreshSeqRef.current === seq) {
+              setUser(null);
+              setMfaRequired(true);
+            }
             return "mfa_required";
           }
-          throw err;
-        }
-
-        const res = await authFetch("/api/me");
-        if (res.ok) {
-          const data = (await res.json()) as { user: SessionUser };
-          setUser(data.user);
-          setMfaRequired(false);
-          return "authenticated";
-        } else {
-          setUser(null);
-          setMfaRequired(false);
+          if (refreshSeqRef.current === seq) {
+            setUser(null);
+            setMfaRequired(false);
+          }
           return "unauthenticated";
+        } finally {
+          if (refreshSeqRef.current === seq) {
+            setLoading(false);
+          }
         }
-      } catch (err) {
-        if (isMfaRequiredError(err)) {
-          setUser(null);
-          setMfaRequired(true);
-          return "mfa_required";
+      })().finally(() => {
+        if (inFlightRefreshRef.current === promise) {
+          inFlightRefreshRef.current = null;
         }
-        setUser(null);
-        setMfaRequired(false);
-        return "unauthenticated";
-      } finally {
-        setLoading(false);
-      }
-    })().finally(() => {
-      inFlightRefreshRef.current = null;
-    });
+      });
 
-    inFlightRefreshRef.current = promise;
-    return promise;
-  }, [authFetch, configured]);
+      inFlightRefreshRef.current = promise;
+      return promise;
+    },
+    [authFetch, configured]
+  );
 
   useEffect(() => {
     void refreshProfile();
   }, [refreshProfile]);
 
   const logout = useCallback(async () => {
+    refreshSeqRef.current++;
+    inFlightRefreshRef.current = null;
     try {
       if (configured) {
         await getBrowserAccount().deleteSession("current");

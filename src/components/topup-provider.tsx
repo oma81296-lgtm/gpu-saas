@@ -537,6 +537,11 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
                   </>
                 )}
               </Button>
+
+              <p className="text-center text-[11px] text-zinc-400">
+                All completed credit top-ups are final and non-refundable (except
+                verified accidental duplicate charges on the same card).
+              </p>
             </form>
 
             {/* Security & MoR Footer */}

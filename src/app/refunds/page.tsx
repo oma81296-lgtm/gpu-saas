@@ -13,17 +13,24 @@ export default function RefundsPage() {
         do not expire for accounts in good standing.
       </p>
 
-      <h2>1. Unused Prepaid Credit Packs</h2>
+      <h2>1. Strict No-Refund Policy</h2>
       <p>
-        If you purchased a prepaid credit pack ($10, $25, $50, or $100) and have
-        not used any of the credits from that pack, you may request a full
-        refund within <strong>14 days</strong> of purchase.
+        All completed prepaid credit top-ups are <strong>final and non-refundable</strong>{" "}
+        once credited to your {BRAND.name} wallet. We do not issue cash or card
+        refunds for unused, partially used, or consumed credits, compute
+        seconds, persistent volume storage, or backup storage. Please verify
+        your top-up amount carefully before completing checkout.
       </p>
 
-      <h2>2. Partially Used Credits</h2>
+      <h2>2. Sole Exception: Accidental Duplicate Charges</h2>
       <p>
-        Compute seconds, persistent volume storage, and backup storage already
-        consumed are non-refundable.
+        The <strong>only</strong> case eligible for a refund is a verified
+        accidental duplicate (double) charge where the exact same card or
+        payment method was charged twice for the same top-up in error. To
+        qualify, you must report the duplicate charge within{" "}
+        <strong>7 days</strong> of the transaction with both {mor.name} order
+        receipt IDs, and the duplicate credits must remain unused in your
+        wallet.
       </p>
 
       <h2>3. Provider or Hardware Faults</h2>
@@ -31,22 +38,26 @@ export default function RefundsPage() {
         If a running Secure-tier pod terminates unexpectedly due to a verified
         upstream provider or hardware fault (<code>fault_closed</code>), billing
         stops immediately at the time of interruption and you may request a
-        goodwill credit adjustment for affected runtime.
+        goodwill <strong>wallet credit adjustment</strong> (applied to your{" "}
+        {BRAND.name} credit balance, not a card refund) for affected runtime.
       </p>
 
-      <h2>4. Policy Violations</h2>
+      <h2>4. Policy Violations &amp; Chargebacks</h2>
       <p>
         Accounts terminated for violating our{" "}
         <Link href="/aup" className="text-emerald-400 hover:underline">
           Acceptable Use &amp; Export Control Policy
         </Link>{" "}
-        (including cryptocurrency mining, fraud, or sanctions circumvention) are
-        not eligible for refunds.
+        (including cryptocurrency mining, adult/explicit content, deepfakes,
+        fraud, or sanctions circumvention) are permanently suspended and forfeit
+        any remaining credit balance without refund. Initiating an unauthorized
+        payment dispute or chargeback results in immediate credit reversal and
+        termination of active pods.
       </p>
 
-      <h2>5. How to Request a Refund</h2>
+      <h2>5. Reporting an Accidental Duplicate Charge</h2>
       <p>
-        Email us at{" "}
+        To report an accidental duplicate charge from the same card, email us at{" "}
         <a
           href={`mailto:${BRAND.supportEmail}`}
           className="text-emerald-400 hover:underline"
@@ -57,10 +68,10 @@ export default function RefundsPage() {
         <Link href="/tickets" className="text-emerald-400 hover:underline">
           Support Portal
         </Link>{" "}
-        with your Account ID (available in the header profile menu) and your{" "}
-        {mor.name} order receipt ID. Approved refunds are processed back to your
-        original payment method via our Merchant of Record,{" "}
-        <strong>{mor.name}</strong>.
+        with your Account ID (available in the header profile menu) and both{" "}
+        {mor.name} order receipt IDs. Approved duplicate-charge refunds are
+        processed back to your original payment method via our Merchant of
+        Record, <strong>{mor.name}</strong>.
       </p>
     </LegalShell>
   );

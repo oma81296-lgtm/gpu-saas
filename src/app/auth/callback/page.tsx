@@ -135,7 +135,7 @@ function OAuthCallbackInner() {
         }
 
         setStage("hydrating");
-        const status = await refreshProfile();
+        const status = await refreshProfile({ force: true });
 
         if (status === "mfa_required") {
           setStage("redirecting");

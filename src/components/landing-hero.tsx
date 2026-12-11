@@ -1,4 +1,5 @@
 import React from "react";
+import Image from "next/image";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -7,6 +8,7 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
+import { LandingAccountCta } from "@/components/landing-interactive";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { CUSTOM_DOCKER_ENABLED } from "@/lib/features";
 import { cn } from "@/lib/utils";
@@ -26,12 +28,15 @@ export function LandingHero() {
     >
       <div className="relative overflow-hidden rounded-3xl border border-zinc-800/90 bg-zinc-950 shadow-2xl shadow-black/20">
         {/* 1. Bespoke GPU Hardware Backdrop Image (balanced across full content width) */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
+        <Image
           src="/images/hero-gpu-bg.jpg"
           alt=""
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center opacity-50 contrast-110 dark:opacity-70 dark:contrast-100 transition-opacity duration-500"
+          fill
+          preload
+          sizes="100vw"
+          quality={75}
+          className="pointer-events-none object-cover object-center opacity-50 contrast-110 dark:opacity-70 dark:contrast-100 transition-opacity duration-500"
         />
 
         {/* 2. Balanced Contrast Scrim (keeps hardware crisp while preserving text readability) */}
@@ -77,19 +82,6 @@ export function LandingHero() {
         {/* Main Hero Content */}
         <div className="relative px-6 py-16 sm:px-10 sm:py-20 lg:px-14 lg:py-24">
           <div className="max-w-2xl space-y-7">
-            {/* Live Status Pill */}
-            <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-medium text-emerald-300 backdrop-blur-sm">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-              </span>
-              <span>Dedicated Secure-Tier NVIDIA Silicon</span>
-              <span className="text-emerald-500/50">•</span>
-              <span className="font-mono text-[11px] text-emerald-200">
-                Per-Second Billing
-              </span>
-            </div>
-
             {/* Display Headline */}
             <h1 className="text-4xl font-bold tracking-tight text-white sm:text-5xl lg:text-[3.5rem] lg:leading-[1.08]">
               Deploy High-Reliability{" "}
@@ -106,7 +98,7 @@ export function LandingHero() {
               {CUSTOM_DOCKER_ENABLED
                 ? "and Ollama—or your own Docker image—"
                 : "CUDA, and Ollama—"}
-              backed by persistent volumes, native MCP &amp; REST APIs, and
+              backed by persistent volumes, a native MCP server, and
               strict prepaid credit controls.
             </p>
 
@@ -119,18 +111,16 @@ export function LandingHero() {
                   "shadow-lg shadow-emerald-500/20"
                 )}
               >
-                <span>Browse Live GPUs</span>
+                <span>Browse GPUs</span>
                 <ArrowRight className="h-4 w-4" />
               </Link>
-              <Link
-                href="/register"
-                className={cn(
-                  buttonVariants({ variant: "outline", size: "lg" }),
-                  "border-zinc-700/90 bg-zinc-900/70 backdrop-blur-sm hover:border-emerald-500/50"
-                )}
-              >
-                Create Free Account
-              </Link>
+              <LandingAccountCta
+                variant="outline"
+                size="lg"
+                signedOutLabel="Create Free Account"
+                signedInLabel="Go to Console"
+                className="border-zinc-700/90 bg-zinc-900/70 backdrop-blur-sm hover:border-emerald-500/50"
+              />
             </div>
 
             {/* Hardware & Billing Trust Strip */}

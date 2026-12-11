@@ -12,8 +12,8 @@ export interface SiteFooterProps {
 }
 
 const PRODUCT_LINKS = [
-  { label: "Browse Live GPUs", href: "/browse" },
-  { label: "Prepaid Pricing", href: "/#pricing" },
+  { label: "Browse GPUs", href: "/browse" },
+  { label: "Prepaid Pricing", href: "/pricing" },
   { label: "Cloud Console", href: "/console" },
   { label: "Billing & Credits", href: "/billing" },
 ] as const;
@@ -57,8 +57,8 @@ export function SiteFooter({ className }: SiteFooterProps) {
             />
             <p className="max-w-sm text-sm leading-relaxed text-zinc-400">
               Dedicated Secure-tier NVIDIA GPU compute metered per second. Strict
-              prepaid wallet controls, persistent storage, and native MCP &amp;
-              REST automation—with zero surprise invoices.
+              prepaid wallet controls, persistent storage, and native MCP
+              automation—with zero surprise invoices.
             </p>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
@@ -76,17 +76,6 @@ export function SiteFooter({ className }: SiteFooterProps) {
                 <span>Support Portal</span>
                 <ArrowUpRight className="h-3.5 w-3.5" />
               </Link>
-            </div>
-
-            <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-1.5 text-[11px] text-zinc-400">
-              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-              <span>
-                Payments &amp; global tax compliance powered by{" "}
-                <strong className="font-medium text-zinc-200">
-                  {getActivePaymentProviderInfo().name}
-                </strong>{" "}
-                (Merchant of Record)
-              </span>
             </div>
           </div>
 
@@ -134,19 +123,19 @@ export function SiteFooter({ className }: SiteFooterProps) {
               </li>
               <li>
                 <Link
-                  href="/#developers"
+                  href="/mcp"
                   className="text-zinc-400 transition-colors hover:text-emerald-300"
                 >
-                  MCP &amp; REST API
+                  MCP Server
                 </Link>
               </li>
               <li>
-                <Link
+                <a
                   href="/llms.txt"
                   className="text-zinc-400 transition-colors hover:text-emerald-300"
                 >
                   llms.txt
-                </Link>
+                </a>
               </li>
               <li>
                 <Link
@@ -179,28 +168,21 @@ export function SiteFooter({ className }: SiteFooterProps) {
           </div>
         </div>
 
-        {/* Bottom Copyright & Status Strip */}
-        <div className="mt-12 flex flex-col gap-3 border-t border-zinc-800/80 pt-6 text-xs text-zinc-500 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {/* Bottom Merchant of Record & Copyright Strip */}
+        <div className="mt-12 flex flex-col items-center justify-center gap-4 border-t border-zinc-800/80 pt-6 text-center text-xs text-zinc-500">
+          <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-1.5 text-[11px] text-zinc-400">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
             <span>
-              © {year} {BRAND.name}. All rights reserved.
-            </span>
-            <span aria-hidden="true" className="hidden text-zinc-700 sm:inline">
-              •
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-zinc-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              Secure-Tier NVIDIA GPU Cloud
+              Payments &amp; global tax compliance powered by{" "}
+              <strong className="font-medium text-zinc-200">
+                {getActivePaymentProviderInfo().name}
+              </strong>{" "}
+              (Merchant of Record)
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <a
-              href={`mailto:${BRAND.supportEmail}`}
-              className="text-zinc-400 transition-colors hover:text-zinc-200"
-            >
-              Contact: {BRAND.supportEmail}
-            </a>
-          </div>
+          <p>
+            © {year} {BRAND.name}. All rights reserved.
+          </p>
         </div>
       </div>
     </footer>

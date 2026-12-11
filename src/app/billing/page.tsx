@@ -1,11 +1,17 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { toast } from "sonner";
 import { Download, ExternalLink, Loader2, Plus, Receipt, Wallet } from "lucide-react";
 import type { CreditLedgerDoc } from "@/lib/appwrite/config";
-import { formatMicroUsd } from "@/lib/brand";
+import {
+  TOPUP_MAX_USD,
+  TOPUP_MIN_USD,
+  formatMicroUsd,
+  formatUsd,
+  usdToMicroUsd,
+} from "@/lib/brand";
 import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
@@ -53,6 +59,32 @@ export default function BillingPage() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
   const [openingPortal, setOpeningPortal] = useState(false);
+  const handledTopUpParamRef = useRef(false);
+
+  useEffect(() => {
+    if (authLoading || !user || handledTopUpParamRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const rawTopUp = params.get("topup");
+    if (!rawTopUp) return;
+    handledTopUpParamRef.current = true;
+
+    const amountUsd = Number(rawTopUp);
+    if (
+      Number.isFinite(amountUsd) &&
+      amountUsd >= TOPUP_MIN_USD &&
+      amountUsd <= TOPUP_MAX_USD
+    ) {
+      openTopUpModal({
+        minRecommendedMicroUsd: usdToMicroUsd(amountUsd),
+        reason: `Complete your ${formatUsd(amountUsd, 0)} prepaid credit top-up`,
+      });
+    }
+
+    params.delete("topup");
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", nextUrl);
+  }, [authLoading, user, openTopUpModal]);
 
   const loadBilling = useCallback(
     async (opts?: {

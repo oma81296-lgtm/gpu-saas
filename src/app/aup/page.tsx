@@ -44,9 +44,9 @@ export default function AupPage() {
       </p>
       <ul>
         <li>
-          Cuba, Iran, North Korea, Syria, or the Crimea, Donetsk (DNR), or
-          Luhansk (LNR) regions of Ukraine, or any other comprehensively
-          embargoed jurisdiction.
+          Cuba, Iran, North Korea, Syria, Russia, Belarus, or the Crimea,
+          Donetsk (DNR), or Luhansk (LNR) regions of Ukraine, or any other
+          comprehensively embargoed jurisdiction.
         </li>
         <li>
           Any individual or entity listed on US (OFAC SDN, Entity List, Denied

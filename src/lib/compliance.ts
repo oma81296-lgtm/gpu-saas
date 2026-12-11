@@ -2,10 +2,10 @@ import { NextRequest } from "next/server";
 import { AuthError } from "./appwrite/server";
 
 /**
- * Embargoed jurisdictions prohibited under Lium.io Export Control & Sanctions Policy.
+ * Embargoed jurisdictions prohibited under Lium.io & Kelviq OFAC Export Control & Sanctions Policy.
  * https://docs.lium.io/security/export-compliance
  */
-const SANCTIONED_COUNTRY_CODES = new Set(["CU", "IR", "KP", "SY"]);
+const SANCTIONED_COUNTRY_CODES = new Set(["CU", "IR", "KP", "SY", "RU", "BY"]);
 
 export function getRequestCountryCode(req: NextRequest): string | null {
   const raw =

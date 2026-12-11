@@ -63,7 +63,9 @@ export default function TermsPage() {
           you delete them from the Console.
         </li>
         <li>
-          Refund eligibility is governed by our{" "}
+          All completed prepaid credit top-ups are final and non-refundable,
+          with the sole exception of verified accidental duplicate charges from
+          the same card as detailed in our{" "}
           <Link href="/refunds" className="text-emerald-400 hover:underline">
             Refund Policy
           </Link>

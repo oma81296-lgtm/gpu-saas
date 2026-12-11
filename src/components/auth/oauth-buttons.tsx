@@ -81,8 +81,11 @@ export function OAuthButtons({
         err instanceof Error
           ? err.message
           : `Could not start ${provider === "github" ? "GitHub" : "Google"} sign-in.`;
-      onError?.(msg);
-      toast.error(msg);
+      if (onError) {
+        onError(msg);
+      } else {
+        toast.error(msg);
+      }
     }
   }
 

@@ -20,7 +20,7 @@ export function LaunchGpuButton({
   const { user, loading, mfaRequired, refreshProfile } = useAuth();
 
   const href = user ? "/console" : mfaRequired ? "/mfa-challenge" : "/register";
-  const resolvedLabel = label ?? (user ? "Open Console" : "Launch a GPU");
+  const resolvedLabel = label ?? (user ? "Go to Console" : "Launch a GPU");
 
   async function handleClick(e: React.MouseEvent<HTMLAnchorElement>) {
     if (!loading) return;
