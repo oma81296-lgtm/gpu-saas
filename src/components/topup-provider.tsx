@@ -517,7 +517,11 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
                     value={amountInput}
                     onChange={(e) => {
                       const digitsOnly = e.target.value.replace(/[^\d]/g, "");
-                      setAmountInput(digitsOnly.slice(0, 4));
+                      const maxDigits = Math.max(
+                        4,
+                        String(TOPUP_MAX_USD).length
+                      );
+                      setAmountInput(digitsOnly.slice(0, maxDigits));
                     }}
                     placeholder={String(TOPUP_DEFAULT_USD)}
                     className="w-full rounded-xl border border-zinc-800 bg-zinc-900/70 py-2.5 pl-8 pr-16 font-mono text-lg font-semibold text-white placeholder:text-zinc-600 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500/40 disabled:opacity-60"

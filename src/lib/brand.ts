@@ -31,9 +31,34 @@ export function formatMicroUsd(microUsd: number, decimals = 2): string {
   return formatUsd(microUsdToUsd(microUsd), decimals);
 }
 
-export const TOPUP_MIN_USD = 5;
-export const TOPUP_MAX_USD = 1000;
-export const TOPUP_DEFAULT_USD = 25;
+function parsePositiveIntEnv(
+  value: string | undefined,
+  fallback: number
+): number {
+  if (!value) return fallback;
+  const parsed = Number(value.trim());
+  if (!Number.isInteger(parsed) || parsed < 1) return fallback;
+  return parsed;
+}
+
+const parsedTopUpMinUsd = parsePositiveIntEnv(
+  process.env.NEXT_PUBLIC_TOPUP_MIN_USD,
+  5
+);
+const parsedTopUpMaxUsd = parsePositiveIntEnv(
+  process.env.NEXT_PUBLIC_TOPUP_MAX_USD,
+  1000
+);
+
+export const TOPUP_MIN_USD = Math.min(parsedTopUpMinUsd, parsedTopUpMaxUsd);
+export const TOPUP_MAX_USD = Math.max(parsedTopUpMinUsd, parsedTopUpMaxUsd);
+export const TOPUP_DEFAULT_USD = Math.min(
+  TOPUP_MAX_USD,
+  Math.max(
+    TOPUP_MIN_USD,
+    parsePositiveIntEnv(process.env.NEXT_PUBLIC_TOPUP_DEFAULT_USD, 25)
+  )
+);
 
 export const TOPUP_PRESETS = [
   {
