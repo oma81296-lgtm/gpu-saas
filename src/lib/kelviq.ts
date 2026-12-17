@@ -216,7 +216,7 @@ export async function createKelviqCheckout(params: {
     throw new Error(rawMsg || `Kelviq checkout failed (${res.status})`);
   }
 
-  if (!isTrustedCheckoutUrl(data.checkoutUrl)) {
+  if (!isTrustedCheckoutUrl(data.checkoutUrl, "kelviq")) {
     throw new Error("Untrusted checkout URL returned by Kelviq.");
   }
 
@@ -318,7 +318,7 @@ export async function createKelviqPortalSession(customerId: string): Promise<{
     portalUrl = parsed.toString();
   }
 
-  if (!portalUrl || !isTrustedCheckoutUrl(portalUrl)) {
+  if (!portalUrl || !isTrustedCheckoutUrl(portalUrl, "kelviq")) {
     throw new Error("Untrusted billing portal URL returned by Kelviq.");
   }
 

@@ -11,11 +11,20 @@ import {
   getKelviqCheckoutSession,
   resolveKelviqTopUp,
 } from "@/lib/kelviq";
+import {
+  buildWhopPaymentReferenceId,
+  extractWhopMoneyUsd,
+  findWhopPaymentByCheckoutConfigId,
+  getWhopPayment,
+  resolveWhopTopUp,
+} from "@/lib/whop";
 import { applyLedgerTransaction } from "@/lib/ledger";
+import { getActivePaymentProvider } from "@/lib/payment-provider";
 import { checkRateLimit, createRateLimitResponse } from "@/lib/rate-limit";
 
 const verifySchema = z.object({
   checkoutId: z.string().min(4).max(128),
+  provider: z.enum(["kelviq", "whop"]).optional(),
 });
 
 /**
@@ -43,9 +52,123 @@ export async function POST(req: NextRequest) {
     }
 
     const body = verifySchema.parse(await req.json());
-    const referenceId = buildKelviqCheckoutReferenceId(body.checkoutId);
+    const provider =
+      body.provider ||
+      (body.checkoutId.startsWith("ch_") || body.checkoutId.startsWith("pay_")
+        ? "whop"
+        : body.checkoutId.startsWith("cs_")
+          ? "kelviq"
+          : getActivePaymentProvider());
 
     const { databases } = createAdminAppwrite();
+
+    // Whop authoritative verification: accepts either `pay_...` (from Whop's
+    // redirect query params) or `ch_...` (checkout configuration ID), and
+    // credits idempotently using `whop_payment_<paymentId>` (shared with webhook).
+    if (provider === "whop") {
+      const payment = body.checkoutId.startsWith("pay_")
+        ? await getWhopPayment(body.checkoutId)
+        : await findWhopPaymentByCheckoutConfigId(body.checkoutId);
+      if (!payment) {
+        return NextResponse.json(
+          {
+            status: "pending",
+            credited: false,
+            balanceMicroUsd: ctx.profile.balance_micro_usd,
+          },
+          { status: 202 }
+        );
+      }
+
+      const ownerId = payment.metadata?.user_id?.trim() || "";
+      if (ownerId && ownerId !== ctx.userId) {
+        return NextResponse.json(
+          { error: "Checkout payment does not belong to this account" },
+          { status: 403 }
+        );
+      }
+
+      const status = (payment.status || "").toLowerCase();
+      const substatus = (payment.substatus || "").toLowerCase();
+      if (
+        substatus === "refunded" ||
+        substatus === "auto_refunded" ||
+        substatus === "canceled" ||
+        status === "refunded" ||
+        status === "canceled"
+      ) {
+        return NextResponse.json(
+          { error: `Payment is ${substatus || status} and cannot be credited` },
+          { status: 400 }
+        );
+      }
+
+      const isPaid = status === "paid" || substatus === "succeeded";
+      if (!isPaid) {
+        return NextResponse.json(
+          {
+            status: substatus || status || "pending",
+            credited: false,
+            balanceMicroUsd: ctx.profile.balance_micro_usd,
+          },
+          { status: 202 }
+        );
+      }
+
+      const topup = resolveWhopTopUp({
+        metadataAmountUsd: payment.metadata?.amount_usd,
+        subtotalUsd: extractWhopMoneyUsd(payment.subtotal),
+        totalUsd:
+          extractWhopMoneyUsd(payment.usd_total) ??
+          extractWhopMoneyUsd(payment.total),
+      });
+
+      if (!topup) {
+        return NextResponse.json(
+          { error: "Unrecognized credit top-up on Whop payment" },
+          { status: 400 }
+        );
+      }
+
+      const result = await applyLedgerTransaction({
+        userId: ctx.userId,
+        type: "topup",
+        amountMicroUsd: topup.amountMicroUsd,
+        referenceId: buildWhopPaymentReferenceId(payment.id),
+        note: `Whop top-up (${topup.label})`,
+      });
+
+      if (!result.duplicate) {
+        const amountLabel = formatMicroUsd(topup.amountMicroUsd);
+        void sendOperatorAlert({
+          category: "revenue",
+          severity: "info",
+          icon: "💰",
+          title: "Credit Top-Up Received",
+          subtitle: `+${amountLabel} via Whop`,
+          message: `${ctx.email} topped up ${amountLabel}.`,
+          fields: {
+            User: ctx.email,
+            Amount: `+${amountLabel}`,
+            "New Balance": formatMicroUsd(result.balanceMicroUsd),
+            "Payment ID": payment.id,
+          },
+          fieldsFirst: true,
+        }).catch(() => {});
+      }
+
+      return NextResponse.json({
+        status: "completed",
+        credited: true,
+        duplicate: result.duplicate,
+        addedMicroUsd: topup.amountMicroUsd,
+        amountUsd: topup.amountUsd,
+        orderId: payment.id,
+        balanceMicroUsd: result.balanceMicroUsd,
+      });
+    }
+
+    const referenceId = buildKelviqCheckoutReferenceId(body.checkoutId);
     const ledgerRes = await databases.listDocuments(
       APPWRITE_CONFIG.databaseId,
       APPWRITE_CONFIG.collections.creditLedger,

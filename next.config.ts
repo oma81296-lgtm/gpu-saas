@@ -2,6 +2,11 @@ import { createMDX } from "fumadocs-mdx/next";
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: [
+    "uxorilocal-araceli-aphidious.ngrok-free.dev",
+    "*.ngrok-free.dev",
+    "*.ngrok-free.app",
+  ],
   serverExternalPackages: ["ssh2"],
   typescript: {
     ignoreBuildErrors: true,

@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/appwrite/server";
 import { handleApiError } from "@/lib/api-error";
 import { createKelviqPortalSession } from "@/lib/kelviq";
+import { getActivePaymentProvider } from "@/lib/payment-provider";
+import { getWhopOrdersPortalUrl } from "@/lib/whop";
 import { checkRateLimit, createRateLimitResponse } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
@@ -19,6 +21,10 @@ export async function POST(req: NextRequest) {
         rl,
         "Too many portal requests. Please wait a minute before trying again."
       );
+    }
+
+    if (getActivePaymentProvider() === "whop") {
+      return NextResponse.json({ portalUrl: getWhopOrdersPortalUrl() });
     }
 
     const session = await createKelviqPortalSession(ctx.userId);

@@ -28,11 +28,14 @@ import {
   formatUsd,
 } from "@/lib/brand";
 import {
+  PAYMENT_PROVIDERS,
   getActivePaymentProviderInfo,
   isTrustedCheckoutUrl,
+  type PaymentProvider,
 } from "@/lib/payment-provider";
 import { useAuth } from "./auth-provider";
 import { Badge, Button } from "./ui/primitives";
+import { trackWhopEvent } from "./whop-pixel";
 
 export interface TopUpModalOptions {
   /** Optional shortfall/minimum micro-USD needed (e.g., from DeployDrawer) to pre-fill the amount. */
@@ -42,6 +45,7 @@ export interface TopUpModalOptions {
 }
 
 export interface VerifyCheckoutOptions {
+  provider?: PaymentProvider;
   onSuccess?: (newBalanceMicroUsd: number) => void;
 }
 
@@ -64,32 +68,37 @@ const PENDING_CHECKOUT_TTL_MS = 15 * 60 * 1000;
 
 interface PendingCheckoutRecord {
   checkoutId: string;
+  provider?: PaymentProvider;
   savedAt: number;
 }
 
-function saveLastCheckoutSession(checkoutId: string): void {
+function saveLastCheckoutSession(checkoutId: string, provider: PaymentProvider): void {
   try {
     sessionStorage.setItem(
       LAST_CHECKOUT_SESSION_KEY,
-      JSON.stringify({ checkoutId, savedAt: Date.now() })
+      JSON.stringify({ checkoutId, provider, savedAt: Date.now() })
     );
   } catch {
     // ignore storage quota / private mode errors
   }
 }
 
-export function consumeLastCheckoutSession(): { checkoutId: string } | null {
+export function consumeLastCheckoutSession(
+  expectedProvider?: PaymentProvider
+): { checkoutId: string; provider: PaymentProvider } | null {
   try {
     const raw = sessionStorage.getItem(LAST_CHECKOUT_SESSION_KEY);
     if (!raw) return null;
     sessionStorage.removeItem(LAST_CHECKOUT_SESSION_KEY);
     const parsed = JSON.parse(raw) as Partial<{
       checkoutId: string;
+      provider: PaymentProvider;
       savedAt: number;
     }>;
     if (
       typeof parsed.checkoutId !== "string" ||
       !parsed.checkoutId.trim() ||
+      (parsed.provider !== "kelviq" && parsed.provider !== "whop") ||
       typeof parsed.savedAt !== "number"
     ) {
       return null;
@@ -97,7 +106,10 @@ export function consumeLastCheckoutSession(): { checkoutId: string } | null {
     if (Date.now() - parsed.savedAt > PENDING_CHECKOUT_TTL_MS) {
       return null;
     }
-    return { checkoutId: parsed.checkoutId };
+    if (expectedProvider && parsed.provider !== expectedProvider) {
+      return null;
+    }
+    return { checkoutId: parsed.checkoutId, provider: parsed.provider };
   } catch {
     return null;
   }
@@ -130,6 +142,10 @@ function loadPendingCheckout(): PendingCheckoutRecord | null {
     }
     return {
       checkoutId: parsed.checkoutId,
+      provider:
+        parsed.provider === "kelviq" || parsed.provider === "whop"
+          ? parsed.provider
+          : undefined,
       savedAt: parsed.savedAt,
     };
   } catch {
@@ -194,12 +210,15 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
       if (!cleanId) return;
       if (verifyingIdRef.current === cleanId) return;
 
-      const activeProviderInfo = getActivePaymentProviderInfo();
+      const activeProviderInfo = options?.provider
+        ? PAYMENT_PROVIDERS[options.provider]
+        : getActivePaymentProviderInfo();
 
       verifyingIdRef.current = cleanId;
       setVerifyingCheckoutId(cleanId);
       savePendingCheckout({
         checkoutId: cleanId,
+        provider: options?.provider,
         savedAt: Date.now(),
       });
 
@@ -214,6 +233,7 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
             method: "POST",
             body: JSON.stringify({
               checkoutId: cleanId,
+              ...(options?.provider ? { provider: options.provider } : {}),
             }),
           });
 
@@ -282,7 +302,7 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
     if (!user) return;
     const pending = loadPendingCheckout();
     if (!pending) return;
-    void verifyCheckout(pending.checkoutId);
+    void verifyCheckout(pending.checkoutId, { provider: pending.provider });
   }, [user, verifyCheckout]);
 
   const startHostedCheckout = useCallback(
@@ -317,6 +337,7 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
         const data = (await res.json()) as {
           checkoutUrl?: string;
           checkoutId?: string;
+          provider?: PaymentProvider;
           error?: string;
         };
 
@@ -324,15 +345,22 @@ export function TopUpProvider({ children }: { children: React.ReactNode }) {
           throw new Error(data.error || "Failed to create checkout session");
         }
 
-        if (!isTrustedCheckoutUrl(data.checkoutUrl)) {
+        const provider = data.provider || getActivePaymentProviderInfo().id;
+        if (!isTrustedCheckoutUrl(data.checkoutUrl, provider)) {
           throw new Error("Blocked untrusted checkout URL.");
         }
 
         if (data.checkoutId) {
-          saveLastCheckoutSession(data.checkoutId);
+          saveLastCheckoutSession(data.checkoutId, provider);
         }
 
-        const providerName = getActivePaymentProviderInfo().name;
+        const providerName = PAYMENT_PROVIDERS[provider].name;
+        if (provider === "whop") {
+          trackWhopEvent("initiate_checkout", {
+            value: cleanAmount,
+            currency: "USD",
+          });
+        }
         setModalOpen(false);
         toast.loading(`Redirecting to ${providerName} Checkout...`, {
           id: toastId,

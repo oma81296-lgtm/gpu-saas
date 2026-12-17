@@ -1,5 +1,9 @@
 import { createKelviqCheckout } from "./kelviq";
-import type { PaymentProvider } from "./payment-provider";
+import { createWhopCheckout } from "./whop";
+import {
+  getActivePaymentProvider,
+  type PaymentProvider,
+} from "./payment-provider";
 
 export interface CheckoutSessionResult {
   checkoutUrl: string;
@@ -9,7 +13,8 @@ export interface CheckoutSessionResult {
 }
 
 /**
- * Creates a hosted Kelviq checkout session for prepaid GPU compute credits.
+ * Creates a hosted checkout session using whichever payment processor is
+ * active in `.env.local` (`NEXT_PUBLIC_PAYMENT_PROVIDER=whop | kelviq`).
  */
 export async function createPaymentCheckout(params: {
   amountUsd: number;
@@ -18,5 +23,15 @@ export async function createPaymentCheckout(params: {
   countryCode?: string | null;
   ipAddress?: string | null;
 }): Promise<CheckoutSessionResult> {
+  const provider = getActivePaymentProvider();
+
+  if (provider === "whop") {
+    return createWhopCheckout({
+      amountUsd: params.amountUsd,
+      userId: params.userId,
+      email: params.email,
+    });
+  }
+
   return createKelviqCheckout(params);
 }

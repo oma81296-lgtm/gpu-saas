@@ -12,7 +12,10 @@ import {
   formatUsd,
   usdToMicroUsd,
 } from "@/lib/brand";
-import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
+import {
+  getActivePaymentProviderInfo,
+  type PaymentProvider,
+} from "@/lib/payment-provider";
 import { AppShell } from "@/components/app-shell";
 import { useAuth } from "@/components/auth-provider";
 import {
@@ -240,16 +243,26 @@ export default function BillingPage() {
       window.removeEventListener("voltgpu:billing-updated", onBillingUpdated);
   }, [loadBilling, filterType]);
 
-  // Handle hosted checkout return (?status=success&provider=kelviq&amount=...)
+  // Handle hosted checkout return (?status=success&provider=whop|kelviq&amount=...)
   useEffect(() => {
     if (authLoading || !user || typeof window === "undefined") return;
     const rawSearch = window.location.search;
     const params = new URLSearchParams(rawSearch);
-    const status = params.get("status");
-    const checkoutId = params.get("checkout_id");
+    const status = params.get("status") || params.get("checkout_status");
+    const checkoutId =
+      params.get("payment_id") ||
+      params.get("receipt_id") ||
+      params.get("checkout_id");
+    const rawProvider = params.get("provider");
+    const returnProvider: PaymentProvider | undefined =
+      rawProvider === "whop" || rawProvider === "kelviq"
+        ? rawProvider
+        : checkoutId?.startsWith("pay_") || checkoutId?.startsWith("ch_")
+          ? "whop"
+          : undefined;
 
     if (status === "cancelled" || status === "canceled") {
-      consumeLastCheckoutSession();
+      consumeLastCheckoutSession(returnProvider);
       window.history.replaceState({}, "", "/billing");
       toast.info("Checkout was canceled. No charges were made.");
       return;
@@ -260,14 +273,16 @@ export default function BillingPage() {
     window.history.replaceState({}, "", "/billing");
 
     if (checkoutId) {
-      consumeLastCheckoutSession();
-      void verifyCheckout(checkoutId);
+      consumeLastCheckoutSession(returnProvider);
+      void verifyCheckout(checkoutId, { provider: returnProvider });
       return;
     }
 
-    const lastSession = consumeLastCheckoutSession();
+    const lastSession = consumeLastCheckoutSession(returnProvider);
     if (lastSession?.checkoutId) {
-      void verifyCheckout(lastSession.checkoutId);
+      void verifyCheckout(lastSession.checkoutId, {
+        provider: lastSession.provider,
+      });
       return;
     }
 

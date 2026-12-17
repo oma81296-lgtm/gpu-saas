@@ -30,7 +30,9 @@ export default function TermsPage() {
         {BRAND.name} provides on-demand, dedicated Secure-tier NVIDIA GPU
         compute containers, persistent network storage volumes, and optional
         S3-backed pod backups, metered per second on a strict prepaid credit
-        basis.
+        basis. Underlying GPU compute capacity is provisioned via API on
+        datacenter infrastructure sourced from an upstream cloud compute
+        provider.
       </p>
 
       <h2>2. Prepaid Credits, Merchant of Record &amp; Billing</h2>
