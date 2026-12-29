@@ -13,6 +13,7 @@ import {
 } from "@/lib/kelviq";
 import {
   buildWhopPaymentReferenceId,
+  deleteWhopCheckoutConfiguration,
   extractWhopMoneyUsd,
   findWhopPaymentByCheckoutConfigId,
   getWhopPayment,
@@ -155,6 +156,10 @@ export async function POST(req: NextRequest) {
           },
           fieldsFirst: true,
         }).catch(() => {});
+      }
+
+      if (payment.checkout_configuration_id) {
+        void deleteWhopCheckoutConfiguration(payment.checkout_configuration_id);
       }
 
       return NextResponse.json({

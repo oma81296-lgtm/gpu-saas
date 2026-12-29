@@ -23,13 +23,13 @@ export async function POST(req: NextRequest) {
     const rl = checkRateLimit({
       bucket: "billing:checkout",
       key: ctx.userId,
-      limit: 10,
-      windowMs: 60_000,
+      limit: 5,
+      windowMs: 10 * 60_000,
     });
     if (!rl.allowed) {
       return createRateLimitResponse(
         rl,
-        "Too many checkout attempts. Please wait a minute before trying again."
+        "Too many checkout attempts. Please wait a few minutes before trying again."
       );
     }
 

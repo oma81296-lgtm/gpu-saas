@@ -12,13 +12,18 @@ import {
   buildWhopDisputeReferenceId,
   buildWhopPaymentReferenceId,
   buildWhopRefundReferenceId,
+  deleteWhopCheckoutConfiguration,
   extractWhopMoneyUsd,
   resolveWhopTopUp,
   verifyWhopWebhookSignature,
   type WhopMoneyAmount,
 } from "@/lib/whop";
 import { applyLedgerTransaction } from "@/lib/ledger";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { deleteLiumPod, isLiumConfigured, LiumApiError } from "@/lib/lium/client";
+
+const HIGH_RISK_SCORE_THRESHOLD = 85;
+const MAX_FAILURES_PER_CHECKOUT_CONFIG = 3;
 
 interface WhopWebhookPayload {
   id?: string;
@@ -28,6 +33,9 @@ interface WhopWebhookPayload {
     status?: string | null;
     substatus?: string | null;
     checkout_configuration_id?: string | null;
+    risk_score?: number | null;
+    failure_message?: string | null;
+    customer_email?: string | null;
     payment_id?: string | null;
     payment?: {
       id?: string | null;
@@ -171,6 +179,7 @@ export async function POST(req: NextRequest) {
     const obj = event.data || {};
     const metadata = obj.metadata || obj.payment?.metadata || {};
     const customerEmail =
+      obj.customer_email ||
       obj.member?.email ||
       obj.user?.email ||
       obj.email ||
@@ -228,17 +237,35 @@ export async function POST(req: NextRequest) {
       });
 
       if (!result.duplicate) {
-        const userLabel = await resolveUserLabel(userId, customerEmail);
+        const userLabel = await resolveUserLabel(userId, metadata.email || customerEmail);
         const amountLabel = formatMicroUsd(topup.amountMicroUsd);
+        const accountEmail = (metadata.email || "").trim().toLowerCase();
+        const payerEmail = (
+          obj.customer_email ||
+          obj.member?.email ||
+          obj.user?.email ||
+          obj.email ||
+          ""
+        )
+          .trim()
+          .toLowerCase();
+        const emailMismatch =
+          Boolean(accountEmail && payerEmail && accountEmail !== payerEmail);
+
         void sendOperatorAlert({
           category: "revenue",
-          severity: "info",
-          icon: "💰",
-          title: "Credit Top-Up Received",
+          severity: emailMismatch ? "warning" : "info",
+          icon: emailMismatch ? "⚠️" : "💰",
+          title: emailMismatch
+            ? "Credit Top-Up Received (Different Payer Email)"
+            : "Credit Top-Up Received",
           subtitle: `+${amountLabel} via Whop`,
-          message: `${userLabel} topped up ${amountLabel}.`,
+          message: emailMismatch
+            ? `${userLabel} topped up ${amountLabel}, paid with a different checkout email (${payerEmail}). Credits were applied normally.`
+            : `${userLabel} topped up ${amountLabel}.`,
           fields: {
             User: userLabel,
+            ...(emailMismatch ? { "Payer Email": payerEmail } : {}),
             Amount: `+${amountLabel}`,
             "New Balance": formatMicroUsd(result.balanceMicroUsd),
             "Payment ID": paymentId,
@@ -247,10 +274,79 @@ export async function POST(req: NextRequest) {
         }).catch(() => {});
       }
 
+      // Immediately retire the checkout URL after a successful payment so it
+      // cannot be reused.
+      if (obj.checkout_configuration_id) {
+        void deleteWhopCheckoutConfiguration(obj.checkout_configuration_id);
+      }
+
       return NextResponse.json({
         received: true,
         duplicate: result.duplicate,
         balanceMicroUsd: result.balanceMicroUsd,
+      });
+    }
+
+    // 1b. Failed / Blocked payments — auto-revoke compromised checkout links
+    // when Whop flags high-risk fraud or a single link hits repeated failures.
+    // Normal users who mistype a card or get a single soft bank decline are NOT
+    // interrupted and can retry up to 2 times on the same checkout page.
+    if (eventType === "payment.failed" || eventType === "payment.blocked") {
+      const checkoutConfigId = (obj.checkout_configuration_id || "").trim();
+      const substatus = (obj.substatus || "").toLowerCase();
+      const riskScore =
+        typeof obj.risk_score === "number" ? obj.risk_score : null;
+      const isHighRiskFraud =
+        eventType === "payment.blocked" ||
+        substatus === "blocked" ||
+        (riskScore !== null && riskScore >= HIGH_RISK_SCORE_THRESHOLD);
+
+      let repeatedFailures = false;
+      if (checkoutConfigId && !isHighRiskFraud) {
+        const failBucket = checkRateLimit({
+          bucket: "whop:checkout-failures",
+          key: checkoutConfigId,
+          limit: MAX_FAILURES_PER_CHECKOUT_CONFIG - 1,
+          windowMs: 60 * 60_000,
+        });
+        repeatedFailures = !failBucket.allowed;
+      }
+
+      if (checkoutConfigId && (isHighRiskFraud || repeatedFailures)) {
+        const deleted = await deleteWhopCheckoutConfiguration(checkoutConfigId);
+        const accountEmail = metadata.email || metadata.user_id || "Unknown";
+        const reason = isHighRiskFraud
+          ? `High-risk fraud (${substatus || eventType}${riskScore !== null ? `, risk_score=${riskScore}` : ""})`
+          : `${MAX_FAILURES_PER_CHECKOUT_CONFIG}+ failed attempts on the same checkout link`;
+
+        void sendOperatorAlert({
+          category: "revenue",
+          severity: "warning",
+          icon: "🛡️",
+          title: "Whop Checkout Link Auto-Revoked",
+          subtitle: deleted ? "Link deleted" : "Revoke attempted",
+          message: `Automatically revoked Whop checkout link ${checkoutConfigId} to stop potential card testing.`,
+          fields: {
+            "Account": accountEmail,
+            "Payer Email": customerEmail || "—",
+            "Checkout Config": checkoutConfigId,
+            "Payment ID": obj.id || "—",
+            "Reason": reason,
+            "Failure": obj.failure_message || "—",
+          },
+          fieldsFirst: true,
+        }).catch(() => {});
+
+        return NextResponse.json({
+          received: true,
+          revokedCheckoutConfig: deleted,
+          checkoutConfigId,
+        });
+      }
+
+      return NextResponse.json({
+        received: true,
+        ignored: `${eventType}:${substatus || "normal"}`,
       });
     }
 

@@ -28,6 +28,8 @@ export interface WhopPaymentDetails {
   status?: string | null;
   substatus?: string | null;
   checkout_configuration_id?: string | null;
+  risk_score?: number | null;
+  failure_message?: string | null;
   metadata?: Record<string, string> | null;
   subtotal?: WhopMoneyAmount | number | string | null;
   total?: WhopMoneyAmount | number | string | null;
@@ -43,6 +45,25 @@ export interface WhopPaymentDetails {
     email?: string | null;
   } | null;
   email?: string | null;
+}
+
+export type WhopThreeDsLevel =
+  | "mandate_challenge"
+  | "mandate_if_required"
+  | "frictionless_if_required";
+
+export function getWhopThreeDsLevel(): WhopThreeDsLevel {
+  const raw = (process.env.WHOP_THREE_DS_LEVEL || "mandate_if_required")
+    .trim()
+    .toLowerCase();
+  if (
+    raw === "mandate_challenge" ||
+    raw === "mandate_if_required" ||
+    raw === "frictionless_if_required"
+  ) {
+    return raw;
+  }
+  return "mandate_if_required";
 }
 
 export function getWhopEnvironment(): WhopEnvironment {
@@ -200,6 +221,7 @@ export async function createWhopCheckout(params: {
   const requestId = crypto.randomUUID();
   const appUrl = BRAND.appUrl.replace(/\/$/, "");
 
+  const threeDsLevel = getWhopThreeDsLevel();
   const variant: Record<string, unknown> = {
     account_id: accountId,
     visibility: "hidden",
@@ -207,6 +229,13 @@ export async function createWhopCheckout(params: {
     release_method: "buy_now",
     currency: "usd",
     initial_price: amountUsd,
+    // Single-use inline plan: prevents a completed checkout URL from being
+    // reused for additional purchases while keeping normal one-time payments
+    // completely frictionless.
+    force_create_new_plan: true,
+    unlimited_stock: false,
+    stock: 1,
+    three_ds_level: threeDsLevel,
   };
   if (productId && productId.startsWith("prod_")) {
     variant.product_id = productId;
@@ -269,6 +298,40 @@ export async function createWhopCheckout(params: {
     amountUsd,
     provider: "whop",
   };
+}
+
+/**
+ * Deletes a Whop checkout configuration (`DELETE /checkout_configurations/{id}`)
+ * so its `purchase_url` can no longer be used for further payment attempts.
+ * Safe to call best-effort after payment completion or fraud detection.
+ */
+export async function deleteWhopCheckoutConfiguration(
+  checkoutConfigId: string
+): Promise<boolean> {
+  const cleanId = checkoutConfigId.trim();
+  if (!cleanId || !/^ch_[a-zA-Z0-9_-]{4,128}$/.test(cleanId)) {
+    return false;
+  }
+
+  try {
+    const apiKey = getWhopApiKey();
+    const baseUrl = getWhopBaseUrl();
+    const res = await fetch(
+      `${baseUrl}/checkout_configurations/${encodeURIComponent(cleanId)}`,
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Api-Version-Date": WHOP_API_VERSION_DATE,
+        },
+        cache: "no-store",
+      }
+    );
+    return res.ok;
+  } catch (err) {
+    console.error("[whop:delete-checkout-config]", cleanId, err);
+    return false;
+  }
 }
 
 /**
