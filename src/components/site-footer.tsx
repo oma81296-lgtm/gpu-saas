@@ -13,7 +13,10 @@ export interface SiteFooterProps {
 
 const PRODUCT_LINKS = [
   { label: "Browse GPUs", href: "/browse" },
+  { label: "Cloud GPUs", href: "/gpus" },
+  { label: "AI Apps", href: "/apps" },
   { label: "Prepaid Pricing", href: "/pricing" },
+  { label: "Compare Clouds", href: "/compare" },
   { label: "Cloud Console", href: "/console" },
   { label: "Billing & Credits", href: "/billing" },
 ] as const;

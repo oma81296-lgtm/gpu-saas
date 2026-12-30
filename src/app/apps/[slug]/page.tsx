@@ -9,6 +9,8 @@ import {
   getPublicMarketplaceNodes,
 } from "@/lib/marketplace";
 import { toPublicCuratedTemplate } from "@/lib/public-docs";
+import { JsonLd } from "@/components/json-ld";
+import { buildAbsoluteUrl, buildPageMetadata } from "@/lib/seo";
 import { DeployAppClient } from "./deploy-app-client";
 
 export const dynamic = "force-dynamic";
@@ -32,21 +34,12 @@ export async function generateMetadata({
     };
   }
 
-  const title = `Deploy ${app.name} — ${BRAND.name}`;
-  return {
+  const title = `Deploy ${app.name} on Cloud GPU — One-Click Setup | ${BRAND.name}`;
+  return buildPageMetadata({
     title,
     description: app.description,
-    alternates: {
-      canonical: `/apps/${app.slug}`,
-    },
-    openGraph: {
-      type: "website",
-      url: `/apps/${app.slug}`,
-      siteName: BRAND.name,
-      title,
-      description: app.description,
-    },
-  };
+    path: `/apps/${app.slug}`,
+  });
 }
 
 export default async function DeployAppPage({ params }: DeployAppPageProps) {
@@ -81,12 +74,68 @@ export default async function DeployAppPage({ params }: DeployAppPageProps) {
     );
   }
 
+  const publicApp = toPublicCuratedTemplate(matched);
+  const lowestHourlyRate =
+    initialNodes.length > 0
+      ? Math.min(...initialNodes.map((n) => n.retailPricePerGpuHr))
+      : undefined;
+
+  const appJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "Home",
+            item: buildAbsoluteUrl("/"),
+          },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: "AI Apps",
+            item: buildAbsoluteUrl("/apps"),
+          },
+          {
+            "@type": "ListItem",
+            position: 3,
+            name: publicApp.name,
+            item: buildAbsoluteUrl(`/apps/${publicApp.slug}`),
+          },
+        ],
+      },
+      {
+        "@type": "SoftwareApplication",
+        name: `${publicApp.name} on ${BRAND.name}`,
+        applicationCategory: "DeveloperApplication",
+        operatingSystem: "Linux",
+        description: publicApp.description,
+        url: buildAbsoluteUrl(`/apps/${publicApp.slug}`),
+        ...(lowestHourlyRate !== undefined
+          ? {
+              offers: {
+                "@type": "Offer",
+                priceCurrency: "USD",
+                price: lowestHourlyRate.toFixed(2),
+                availability: "https://schema.org/InStock",
+              },
+            }
+          : {}),
+      },
+    ],
+  };
+
   return (
-    <DeployAppClient
-      app={toPublicCuratedTemplate(matched)}
-      initialNodes={initialNodes}
-      initialGeneratedAt={initialGeneratedAt}
-      initialGpuError={initialGpuError}
-    />
+    <>
+      <JsonLd data={appJsonLd} />
+      <DeployAppClient
+        app={publicApp}
+        initialNodes={initialNodes}
+        initialGeneratedAt={initialGeneratedAt}
+        initialGpuError={initialGpuError}
+      />
+    </>
   );
 }

@@ -1,5 +1,13 @@
+import type { Metadata } from "next";
 import { BRAND } from "@/lib/brand";
+import { buildPageMetadata } from "@/lib/seo";
 import { LegalShell } from "@/components/legal-shell";
+
+export const metadata: Metadata = buildPageMetadata({
+  title: `Acceptable Use & Export Control Policy — ${BRAND.name}`,
+  description: `Review prohibited workloads, export control, and sanctions compliance requirements for running GPU pods on ${BRAND.name}.`,
+  path: "/aup",
+});
 
 export default function AupPage() {
   return (

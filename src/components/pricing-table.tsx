@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Cpu, Search } from "lucide-react";
 import { formatUsd } from "@/lib/brand";
+import { findGpuCatalogEntryByModel } from "@/lib/gpu-catalog";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Card } from "@/components/ui/primitives";
 import { cn } from "@/lib/utils";
@@ -177,6 +178,7 @@ export function PricingGpuTable({ rows }: { rows: PricingGpuModelRow[] }) {
               filteredRows.map((row) => {
                 const hasRange =
                   row.maxPricePerGpuHr - row.minPricePerGpuHr >= 0.01;
+                const catalogEntry = findGpuCatalogEntryByModel(row.gpuModel);
                 return (
                   <tr
                     key={row.gpuModel}
@@ -185,9 +187,18 @@ export function PricingGpuTable({ rows }: { rows: PricingGpuModelRow[] }) {
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-2.5">
                         <Cpu className="h-4 w-4 shrink-0 text-emerald-400" />
-                        <span className="font-semibold text-white">
-                          {row.gpuModel}
-                        </span>
+                        {catalogEntry ? (
+                          <Link
+                            href={`/gpus/${catalogEntry.slug}`}
+                            className="font-semibold text-white hover:text-emerald-300 transition-colors"
+                          >
+                            {row.gpuModel}
+                          </Link>
+                        ) : (
+                          <span className="font-semibold text-white">
+                            {row.gpuModel}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-4 py-3.5 font-mono text-xs text-zinc-300 tabular-nums">

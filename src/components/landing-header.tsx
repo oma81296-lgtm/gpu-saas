@@ -49,34 +49,34 @@ function buildMenuGroups(docsHref: string, docsExternal: boolean): MenuGroup[] {
       label: "GPUs",
       items: [
         {
-          title: "NVIDIA B200",
-          description: "Flagship Blackwell silicon for frontier models",
-          href: "/browse?gpu=B200",
+          title: "NVIDIA B300 & B200",
+          description: "Blackwell Ultra (288 GB) & B200 (180 GB) silicon",
+          href: "/gpus/b200",
         },
         {
           title: "NVIDIA H200",
           description: "141 GB HBM3e for high-memory inference",
-          href: "/browse?gpu=H200",
+          href: "/gpus/h200",
         },
         {
           title: "NVIDIA H100",
           description: "80 GB datacenter GPUs for training & serving",
-          href: "/browse?gpu=H100",
+          href: "/gpus/h100",
         },
         {
-          title: "NVIDIA A100",
-          description: "Proven 80 GB compute for ML workloads",
-          href: "/browse?gpu=A100",
+          title: "RTX PRO 6000 Blackwell",
+          description: "96 GB ECC GDDR7 Server, Max-Q & Workstation",
+          href: "/gpus/rtx-pro-6000-blackwell-server-edition",
         },
         {
           title: "RTX 5090 & 4090",
-          description: "High-value GPUs for fine-tuning & dev",
-          href: "/browse?gpu=RTX",
+          description: "High-value GPUs for fine-tuning & ComfyUI",
+          href: "/gpus/rtx-5090",
         },
         {
-          title: "Browse All GPUs",
-          description: "Compare VRAM, specs & hourly pricing",
-          href: "/browse",
+          title: "All 14 Cloud GPUs",
+          description: "Compare specs, VRAM & live hourly rates",
+          href: "/gpus",
         },
       ],
     },
@@ -107,6 +107,11 @@ function buildMenuGroups(docsHref: string, docsExternal: boolean): MenuGroup[] {
       key: "resources",
       label: "Resources",
       items: [
+        {
+          title: "Compare GPU Clouds",
+          description: "VoltGPU vs RunPod, Vast.ai, Lambda, Modal & AWS",
+          href: "/compare",
+        },
         {
           title: "FAQ",
           description: "Prepaid billing, $0 auto-stop & persistence",

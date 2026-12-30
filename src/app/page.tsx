@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import type { Metadata } from "next";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -21,6 +22,7 @@ import {
   formatUsd,
 } from "@/lib/brand";
 import { getDocsHref } from "@/lib/domains";
+import { findGpuCatalogEntryByModel } from "@/lib/gpu-catalog";
 import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { fetchPublicNodes } from "@/lib/lium/client";
 import { buildMarketplaceNodes, getActivePricingRules } from "@/lib/pricing";
@@ -37,9 +39,18 @@ import {
   LandingTopUpCta,
 } from "@/components/landing-interactive";
 import { SiteFooter } from "@/components/site-footer";
+import { JsonLd } from "@/components/json-ld";
+import { LANDING_FAQ_ITEMS, buildPageMetadata, getBaseUrl } from "@/lib/seo";
 import { cn } from "@/lib/utils";
 
 export const revalidate = 60;
+
+export const metadata: Metadata = buildPageMetadata({
+  title: `${BRAND.name} — ${BRAND.tagline}`,
+  description:
+    "Deploy dedicated Secure-tier NVIDIA H100, H200, B200, and RTX 4090/5090 GPU pods with one-click AI templates, native MCP automation, and per-second prepaid billing.",
+  path: "/",
+});
 
 interface StartingGpuModel {
   gpuModel: string;
@@ -177,10 +188,15 @@ async function LiveInventorySection() {
 
       {models.length > 0 ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {models.map((m) => (
+          {models.map((m) => {
+            const catalogEntry = findGpuCatalogEntryByModel(m.gpuModel);
+            const targetHref = catalogEntry
+              ? `/gpus/${catalogEntry.slug}`
+              : `/browse?gpu=${encodeURIComponent(m.gpuModel)}`;
+            return (
             <Link
               key={m.gpuModel}
-              href={`/browse?gpu=${encodeURIComponent(m.gpuModel)}`}
+              href={targetHref}
               className="group block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/60"
             >
               <Card className="p-5 flex items-center justify-between border-zinc-800/90 transition-all group-hover:border-emerald-500/50 group-hover:bg-zinc-900/90">
@@ -204,7 +220,8 @@ async function LiveInventorySection() {
                 </div>
               </Card>
             </Link>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <Card className="p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -232,9 +249,51 @@ async function LiveInventorySection() {
 
 export default function HomePage() {
   const docsLink = getDocsHref("/");
+  const baseUrl = getBaseUrl();
+
+  const homeJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Organization",
+        "@id": `${baseUrl}/#organization`,
+        name: BRAND.name,
+        url: baseUrl,
+        logo: `${baseUrl}/logo.svg`,
+        contactPoint: {
+          "@type": "ContactPoint",
+          email: BRAND.supportEmail,
+          contactType: "customer support",
+        },
+      },
+      {
+        "@type": "WebSite",
+        "@id": `${baseUrl}/#website`,
+        name: BRAND.name,
+        url: baseUrl,
+        description:
+          "On-demand dedicated Secure-tier NVIDIA H100, H200, B200, and RTX 4090/5090 GPU pods with one-click AI apps, Remote MCP server, and per-second prepaid billing.",
+        publisher: {
+          "@id": `${baseUrl}/#organization`,
+        },
+      },
+      {
+        "@type": "FAQPage",
+        mainEntity: LANDING_FAQ_ITEMS.map((item) => ({
+          "@type": "Question",
+          name: item.question,
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: item.answer,
+          },
+        })),
+      },
+    ],
+  };
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
+      <JsonLd data={homeJsonLd} />
       <LandingHeader docsHref={docsLink.href} docsExternal={docsLink.external} />
 
       <LandingHero />

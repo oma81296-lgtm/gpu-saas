@@ -21,16 +21,16 @@ import {
   McpSetupTabs,
 } from "@/components/mcp-setup-tabs";
 import { SiteFooter } from "@/components/site-footer";
+import { JsonLd } from "@/components/json-ld";
+import { buildAbsoluteUrl, buildPageMetadata } from "@/lib/seo";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Badge, Card } from "@/components/ui/primitives";
 
-export const metadata: Metadata = {
-  title: `Remote MCP Server — ${BRAND.name}`,
+export const metadata: Metadata = buildPageMetadata({
+  title: `Remote GPU MCP Server for Claude & Cursor — ${BRAND.name}`,
   description: `Connect Claude, Cursor, Claude Code, or any MCP-compatible AI agent to ${BRAND.name}'s Remote MCP server to quote GPUs, deploy Secure-tier pods, run commands, and manage storage within your prepaid budget.`,
-  alternates: {
-    canonical: "/mcp",
-  },
-};
+  path: "/mcp",
+});
 
 const TOOL_GROUPS = [
   {
@@ -151,8 +151,45 @@ export default function McpPage() {
   const baseUrl = BRAND.appUrl.replace(/\/$/, "");
   const mcpEndpoint = `${baseUrl}/api/mcp`;
 
+  const mcpJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "Home",
+            item: buildAbsoluteUrl("/"),
+          },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: "Remote MCP Server",
+            item: buildAbsoluteUrl("/mcp"),
+          },
+        ],
+      },
+      {
+        "@type": "SoftwareApplication",
+        name: `${BRAND.name} Remote MCP Server`,
+        applicationCategory: "DeveloperApplication",
+        operatingSystem: "Any",
+        url: buildAbsoluteUrl("/mcp"),
+        description: `Standards-compliant Remote MCP server at ${mcpEndpoint} enabling Claude, Cursor, and Claude Code to quote GPUs, deploy pods, run commands, and manage persistent storage.`,
+        offers: {
+          "@type": "Offer",
+          price: "0",
+          priceCurrency: "USD",
+        },
+      },
+    ],
+  };
+
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
+      <JsonLd data={mcpJsonLd} />
       <LandingHeader docsHref={docsLink.href} docsExternal={docsLink.external} />
 
       <main className="mx-auto max-w-7xl px-4 pt-12 pb-20 sm:px-6 lg:px-8 lg:pt-16 lg:pb-24">

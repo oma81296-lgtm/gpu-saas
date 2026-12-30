@@ -1,7 +1,15 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { BRAND } from "@/lib/brand";
+import { buildPageMetadata } from "@/lib/seo";
 import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { LegalShell } from "@/components/legal-shell";
+
+export const metadata: Metadata = buildPageMetadata({
+  title: `Terms of Service — ${BRAND.name}`,
+  description: `Read the ${BRAND.name} Terms of Service covering dedicated GPU compute containers, per-second prepaid billing, storage, and compliance.`,
+  path: "/terms",
+});
 
 export default function TermsPage() {
   const mor = getActivePaymentProviderInfo();

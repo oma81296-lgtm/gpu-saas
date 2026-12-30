@@ -13,10 +13,9 @@ import {
 } from "lucide-react";
 import {
   BRAND,
-  TOPUP_MAX_USD,
-  TOPUP_MIN_USD,
   TOPUP_PRESETS,
   formatUsd,
+  getTopUpLimits,
 } from "@/lib/brand";
 import { getDocsHref } from "@/lib/domains";
 import { fetchPublicNodes } from "@/lib/lium/client";
@@ -36,6 +35,8 @@ import {
   type PricingGpuModelRow,
 } from "@/components/pricing-table";
 import { SiteFooter } from "@/components/site-footer";
+import { JsonLd } from "@/components/json-ld";
+import { buildAbsoluteUrl, buildPageMetadata } from "@/lib/seo";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Badge, Card } from "@/components/ui/primitives";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -43,13 +44,14 @@ import { cn } from "@/lib/utils";
 
 export const revalidate = 60;
 
-export const metadata: Metadata = {
-  title: `Pricing — ${BRAND.name}`,
-  description: `Transparent per-second prepaid GPU pricing on ${BRAND.name}. Top up $${TOPUP_MIN_USD}–$${TOPUP_MAX_USD.toLocaleString()}, pay only for exact seconds used, with automatic stop protection at $0.`,
-  alternates: {
-    canonical: "/pricing",
-  },
-};
+export function generateMetadata(): Metadata {
+  const { minUsd, maxUsd } = getTopUpLimits();
+  return buildPageMetadata({
+    title: `GPU Cloud Pricing — Per-Second Prepaid Rates | ${BRAND.name}`,
+    description: `Transparent per-second prepaid NVIDIA GPU pricing on ${BRAND.name}. Top up $${minUsd}–$${maxUsd.toLocaleString()}, pay only for exact seconds used, with automatic stop protection at $0.`,
+    path: "/pricing",
+  });
+}
 
 interface PricingData {
   rows: PricingGpuModelRow[];
@@ -155,8 +157,64 @@ function PricingTableSkeleton() {
 async function GpuRatesAndStorageSection() {
   const { rows, storageMonthlyPerGbUsd } = await getPricingData();
 
+  const lowPrice =
+    rows.length > 0
+      ? Math.min(...rows.map((r) => r.minPricePerGpuHr))
+      : undefined;
+  const highPrice =
+    rows.length > 0
+      ? Math.max(...rows.map((r) => r.maxPricePerGpuHr))
+      : undefined;
+
+  const pricingJsonLd = {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "BreadcrumbList",
+        itemListElement: [
+          {
+            "@type": "ListItem",
+            position: 1,
+            name: "Home",
+            item: buildAbsoluteUrl("/"),
+          },
+          {
+            "@type": "ListItem",
+            position: 2,
+            name: "Pricing",
+            item: buildAbsoluteUrl("/pricing"),
+          },
+        ],
+      },
+      ...(lowPrice !== undefined && highPrice !== undefined
+        ? [
+            {
+              "@type": "Product",
+              name: `${BRAND.name} On-Demand NVIDIA Cloud GPUs`,
+              description:
+                "Dedicated Secure-tier NVIDIA GPU pods metered per second on a strict prepaid credit wallet.",
+              brand: {
+                "@type": "Brand",
+                name: BRAND.name,
+              },
+              url: buildAbsoluteUrl("/pricing"),
+              offers: {
+                "@type": "AggregateOffer",
+                priceCurrency: "USD",
+                lowPrice: lowPrice.toFixed(2),
+                highPrice: highPrice.toFixed(2),
+                offerCount: rows.length,
+                availability: "https://schema.org/InStock",
+              },
+            },
+          ]
+        : []),
+    ],
+  };
+
   return (
     <>
+      <JsonLd data={pricingJsonLd} />
       {/* GPU Hourly Rates Table */}
       <section className="mt-14" aria-labelledby="gpu-rates-heading">
         <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
@@ -257,28 +315,39 @@ async function GpuRatesAndStorageSection() {
   );
 }
 
-const PRICING_FAQS = [
-  {
-    q: "How does per-second billing work?",
-    a: "Each pod's hourly rate is divided down to the second and deducted from your prepaid wallet while the pod is running. You only pay for the exact duration your compute is active.",
-  },
-  {
-    q: "What happens when my wallet reaches $0?",
-    a: "You receive low-balance warnings ahead of time. If your balance reaches $0, running pods are stopped automatically so you can never accumulate a postpaid bill.",
-  },
-  {
-    q: "Can I top up a custom amount instead of a preset?",
-    a: `Yes. Inside the Billing page you can add any custom amount between $${TOPUP_MIN_USD} and $${TOPUP_MAX_USD.toLocaleString()}, or pick one of the quick presets above.`,
-  },
-  {
-    q: "Are taxes included in the listed prices?",
-    a: `Listed GPU rates and credit packs are tax-exclusive. Applicable sales tax or VAT is calculated and collected at checkout by our Merchant of Record, ${getActivePaymentProviderInfo().name}.`,
-  },
-] as const;
+function buildPricingFaqs(
+  minUsd: number,
+  maxUsd: number,
+  paymentProviderName: string
+) {
+  return [
+    {
+      q: "How does per-second billing work?",
+      a: "Each pod's hourly rate is divided down to the second and deducted from your prepaid wallet while the pod is running. You only pay for the exact duration your compute is active.",
+    },
+    {
+      q: "What happens when my wallet reaches $0?",
+      a: "You receive low-balance warnings ahead of time. If your balance reaches $0, running pods are stopped automatically so you can never accumulate a postpaid bill.",
+    },
+    {
+      q: "Can I top up a custom amount instead of a preset?",
+      a: `Yes. Inside the Billing page you can add any custom amount between $${minUsd} and $${maxUsd.toLocaleString()}, or pick one of the quick presets above.`,
+    },
+    {
+      q: "Are taxes included in the listed prices?",
+      a: `Listed GPU rates and credit packs are tax-exclusive. Applicable sales tax or VAT is calculated and collected at checkout by our Merchant of Record, ${paymentProviderName}.`,
+    },
+  ] as const;
+}
 
 export default function PricingPage() {
   const docsLink = getDocsHref("/");
   const paymentProvider = getActivePaymentProviderInfo();
+  const { minUsd, maxUsd } = getTopUpLimits();
+  const pricingFaqs = buildPricingFaqs(minUsd, maxUsd, paymentProvider.name);
+  const availablePresets = TOPUP_PRESETS.filter(
+    (preset) => preset.usd >= minUsd && preset.usd <= maxUsd
+  );
 
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-100">
@@ -307,10 +376,10 @@ export default function PricingPage() {
               Simple, prepaid GPU pricing
             </h1>
             <p className="max-w-2xl text-base leading-relaxed text-zinc-300 sm:text-lg">
-              Fund your wallet with any amount from ${TOPUP_MIN_USD} to $
-              {TOPUP_MAX_USD.toLocaleString()} and pay only for the exact
-              seconds your GPU runs. No subscriptions, no minimum commitments,
-              and automatic stop protection at $0.
+              Fund your wallet with any amount from ${minUsd} to $
+              {maxUsd.toLocaleString()} and pay only for the exact seconds your
+              GPU runs. No subscriptions, no minimum commitments, and automatic
+              stop protection at $0.
             </p>
 
             <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 pt-2 text-xs font-medium text-zinc-400">
@@ -349,9 +418,9 @@ export default function PricingPage() {
               Prepaid Credit Packs
             </h2>
             <p className="text-sm text-zinc-400 leading-relaxed">
-              Start with a preset below or enter any custom amount ($
-              {TOPUP_MIN_USD}–${TOPUP_MAX_USD.toLocaleString()}) in your Billing
-              dashboard. Payments and applicable taxes are handled by{" "}
+              Start with a preset below or enter any custom amount (${minUsd}–$
+              {maxUsd.toLocaleString()}) in your Billing dashboard. Payments and
+              applicable taxes are handled by{" "}
               <strong className="font-medium text-zinc-200">
                 {paymentProvider.name}
               </strong>{" "}
@@ -367,7 +436,7 @@ export default function PricingPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            {TOPUP_PRESETS.map((preset) => {
+            {availablePresets.map((preset) => {
               const isPopular = "popular" in preset && preset.popular;
               return (
                 <Card
@@ -428,7 +497,7 @@ export default function PricingPage() {
           </div>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {PRICING_FAQS.map((item) => (
+            {pricingFaqs.map((item) => (
               <Card key={item.q} className="p-5 space-y-2 border-zinc-800/90">
                 <h3 className="text-sm font-semibold text-white">{item.q}</h3>
                 <p className="text-sm leading-relaxed text-zinc-400">

@@ -1,6 +1,14 @@
+import type { Metadata } from "next";
 import { BRAND } from "@/lib/brand";
+import { buildPageMetadata } from "@/lib/seo";
 import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { LegalShell } from "@/components/legal-shell";
+
+export const metadata: Metadata = buildPageMetadata({
+  title: `Privacy Policy — ${BRAND.name}`,
+  description: `Learn how ${BRAND.name} collects, uses, and protects account, operational, and compliance data across our GPU cloud platform.`,
+  path: "/privacy",
+});
 
 export default function PrivacyPage() {
   const mor = getActivePaymentProviderInfo();

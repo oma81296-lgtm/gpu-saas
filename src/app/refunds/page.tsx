@@ -1,7 +1,15 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import { BRAND } from "@/lib/brand";
+import { buildPageMetadata } from "@/lib/seo";
 import { getActivePaymentProviderInfo } from "@/lib/payment-provider";
 import { LegalShell } from "@/components/legal-shell";
+
+export const metadata: Metadata = buildPageMetadata({
+  title: `Refund Policy — ${BRAND.name}`,
+  description: `${BRAND.name} prepaid GPU credit refund policy, duplicate charge exceptions, and hardware fault credit adjustments.`,
+  path: "/refunds",
+});
 
 export default function RefundsPage() {
   const mor = getActivePaymentProviderInfo();
