@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   AlertTriangle,
+  AppWindow,
   ArchiveRestore,
   BarChart3,
   BookOpen,
@@ -18,6 +19,7 @@ import {
   LifeBuoy,
   Plus,
   Server,
+  Sparkles,
 } from "lucide-react";
 import { BRAND, formatMicroUsd } from "@/lib/brand";
 import { getDocsHref } from "@/lib/domains";
@@ -64,6 +66,11 @@ const COMPUTE_NAV = [
   { href: "/pods", label: "My Pods", icon: Server },
 ];
 
+const APPS_NAV = [
+  { href: "/apps", label: "Deploy Apps", icon: Sparkles },
+  { href: "/my-apps", label: "My Apps", icon: AppWindow },
+];
+
 const STORAGE_NAV = [
   { href: "/volumes", label: "Volumes", icon: HardDrive },
   { href: "/backups", label: "Backups", icon: ArchiveRestore },
@@ -100,6 +107,12 @@ const ROUTE_BREADCRUMBS: Record<string, { section?: string; title: string }> = {
     COMPUTE_NAV.map((item) => [
       item.href,
       { section: "Compute", title: item.label },
+    ])
+  ),
+  ...Object.fromEntries(
+    APPS_NAV.map((item) => [
+      item.href,
+      { section: "Apps", title: item.label },
     ])
   ),
   ...Object.fromEntries(
@@ -274,6 +287,37 @@ export function AppShell({
             <SidebarGroupContent>
               <SidebarMenu>
                 {COMPUTE_NAV.map((item) => {
+                  const Icon = item.icon;
+                  const active = pathname.startsWith(item.href);
+                  return (
+                    <SidebarMenuItem key={item.href}>
+                      <SidebarMenuButton
+                        render={<Link href={item.href} />}
+                        isActive={active}
+                        tooltip={item.label}
+                        className={cn(
+                          active
+                            ? "bg-emerald-500/15 text-emerald-300 font-medium"
+                            : "text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900"
+                        )}
+                      >
+                        <Icon />
+                        <span>{item.label}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+
+          <SidebarGroup>
+            <SidebarGroupLabel className="text-[11px] uppercase tracking-wider text-zinc-500">
+              Apps
+            </SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {APPS_NAV.map((item) => {
                   const Icon = item.icon;
                   const active = pathname.startsWith(item.href);
                   return (

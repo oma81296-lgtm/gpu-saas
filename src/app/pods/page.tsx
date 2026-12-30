@@ -59,6 +59,36 @@ function countPorts(portsJson?: string | null): number {
   }
 }
 
+function extractPrimaryAppUrl(
+  portsJson?: string | null,
+  sshCommand?: string | null
+): string | null {
+  if (!portsJson) return null;
+  try {
+    const parsed = JSON.parse(portsJson) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const ip = extractIp(sshCommand);
+    const entries = Object.entries(parsed as Record<string, unknown>)
+      .filter(([internal, ext]) => internal !== "22" && internal !== "8888" && ext != null)
+      .sort(([a], [b]) => Number(a) - Number(b));
+
+    for (const [, externalRaw] of entries) {
+      const external = String(externalRaw);
+      if (external.startsWith("http://") || external.startsWith("https://")) {
+        return external;
+      }
+      if (ip) {
+        return `http://${ip}:${external}`;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 type StatusFilter = "all" | "active" | "stopped";
 
 export default function PodsPage() {
@@ -429,6 +459,9 @@ export default function PodsPage() {
                   const isRunning = pod.status === "running";
                   const ip = extractIp(pod.ssh_command);
                   const portCount = countPorts(pod.ports_json);
+                  const primaryAppUrl = isRunning
+                    ? extractPrimaryAppUrl(pod.ports_json, pod.ssh_command)
+                    : null;
                   const menuOpen = openMenuPodId === pod.$id;
 
                   return (
@@ -523,8 +556,21 @@ export default function PodsPage() {
                           <span>{pod.gpu_model}</span>
                         </div>
 
-                        {/* Right: Price + Quick Menu */}
-                        <div className="flex items-center gap-4 shrink-0">
+                        {/* Right: Price + Open App + Quick Menu */}
+                        <div className="flex items-center gap-3 shrink-0">
+                          {primaryAppUrl && (
+                            <a
+                              href={primaryAppUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <Button size="sm" variant="secondary">
+                                <ExternalLink className="h-3.5 w-3.5 text-emerald-400" />
+                                Open App
+                              </Button>
+                            </a>
+                          )}
                           <div className="text-right font-mono">
                             <div className="text-sm font-semibold text-white">
                               {formatMicroUsd(pod.retail_rate_hr_micro_usd)}
@@ -612,6 +658,19 @@ export default function PodsPage() {
                                     <ArrowUpRight className="h-3.5 w-3.5 text-emerald-400" />
                                     Open pod page
                                   </button>
+
+                                  {primaryAppUrl && (
+                                    <a
+                                      href={primaryAppUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      onClick={() => setOpenMenuPodId(null)}
+                                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-emerald-300 hover:bg-zinc-900 hover:text-emerald-200"
+                                    >
+                                      <ExternalLink className="h-3.5 w-3.5 text-emerald-400" />
+                                      Open App URL
+                                    </a>
+                                  )}
 
                                   {isRunning && pod.jupyter_url && (
                                     <a

@@ -128,6 +128,8 @@ export function getMainAppHref(path = "/console"): {
 const MAIN_APP_PREFIXES = [
   "/console",
   "/browse",
+  "/apps",
+  "/my-apps",
   "/marketplace",
   "/pods",
   "/volumes",

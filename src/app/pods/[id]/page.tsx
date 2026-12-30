@@ -804,6 +804,17 @@ export default function PodDetailsPage() {
     [pod?.ports_json, liveMeta?.ipAddress]
   );
 
+  const appPortRows = useMemo(
+    () =>
+      portRows.filter(
+        (r) => r.internal !== "22" && r.internal !== "8888" && Boolean(r.href)
+      ),
+    [portRows]
+  );
+
+  const resolvedAppAuth =
+    pod?.app_auth_token || liveMeta?.appAuthToken || cachedAppAuth;
+
   const sshTunnelCommand = useMemo(() => {
     if (!pod?.ssh_command) return null;
     const remote = Number(tunnelRemotePort.trim());
@@ -1111,6 +1122,123 @@ export default function PodDetailsPage() {
               </div>
             </div>
           </div>
+
+          {/* App Access URL Card (prominent for 1-click apps & exposed web services) */}
+          {isActive &&
+            (appPortRows.length > 0 ||
+              (pod.status === "starting" && !pod.jupyter_url)) && (
+              <Card className="border-emerald-500/35 bg-emerald-500/[0.06] p-4 sm:p-5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Globe className="h-4 w-4 text-emerald-400 shrink-0" />
+                    <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
+                      App Access URL
+                    </span>
+                    {pod.template_name && (
+                      <Badge variant="emerald">{pod.template_name}</Badge>
+                    )}
+                  </div>
+                  {pod.status === "starting" && appPortRows.length === 0 && (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-cyan-300">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Provisioning URL...
+                    </span>
+                  )}
+                </div>
+
+                {appPortRows.length > 0 ? (
+                  <div className="space-y-2">
+                    {appPortRows.map((row) => (
+                      <div
+                        key={row.internal}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-zinc-800/90 bg-zinc-950/90 px-3.5 py-2.5"
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="text-[11px] font-medium text-zinc-400">
+                            {row.service} (port :{row.internal})
+                          </div>
+                          <a
+                            href={row.href!}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block font-mono text-xs sm:text-sm text-emerald-300 hover:text-emerald-200 underline underline-offset-4 truncate"
+                          >
+                            {row.href}
+                          </a>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => copyText(row.href!, "App URL")}
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy URL
+                          </Button>
+                          <a
+                            href={row.href!}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            <Button size="sm">
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              Open App
+                            </Button>
+                          </a>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-zinc-300">
+                    Your app is starting up. As soon as the container is ready,
+                    your direct web access URL will appear here automatically.
+                  </p>
+                )}
+
+                {resolvedAppAuth && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-emerald-500/25 bg-zinc-950/80 px-3.5 py-2 text-xs">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <KeyRound className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                      <span className="text-zinc-400 shrink-0">
+                        Access Password:
+                      </span>
+                      <code className="font-mono text-emerald-200 truncate">
+                        {showAppAuth
+                          ? resolvedAppAuth
+                          : "•".repeat(Math.min(18, resolvedAppAuth.length))}
+                      </code>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 px-2 text-xs"
+                        onClick={() => setShowAppAuth((v) => !v)}
+                      >
+                        {showAppAuth ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                        {showAppAuth ? "Hide" : "Show"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        className="h-7 px-2.5 text-xs"
+                        onClick={() =>
+                          copyText(resolvedAppAuth, "App password")
+                        }
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        Copy
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </Card>
+            )}
 
           {/* Provisioning Banner if Starting */}
           {pod.status === "starting" && (

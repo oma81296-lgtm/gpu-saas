@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -47,15 +47,20 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
   const [restorePath, setRestorePath] = useState("/root/restored");
   const [launching, setLaunching] = useState(false);
 
+  const computeTemplates = useMemo(
+    () => templates.filter((t) => t.category !== "ai_app"),
+    [templates]
+  );
+
   useEffect(() => {
     if (!node) return;
     const slug = node.gpuModel.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     setPodName(`${slug}-${Math.floor(1000 + Math.random() * 9000)}`);
     setGpuCount(node.availableGpuCount || 1);
-    if (templates.length > 0 && !selectedTemplateId) {
-      setSelectedTemplateId(templates[0].$id);
+    if (computeTemplates.length > 0 && !selectedTemplateId) {
+      setSelectedTemplateId(computeTemplates[0].$id);
     }
-  }, [node, templates, selectedTemplateId]);
+  }, [node, computeTemplates, selectedTemplateId]);
 
   useEffect(() => {
     if (!node || !user) return;
@@ -91,7 +96,9 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
   const maxConcurrentPods = user ? (user.maxConcurrentPods ?? 2) : 2;
   const isAtPodQuota = user ? user.activePodCount >= maxConcurrentPods : false;
 
-  const selectedTemplate = templates.find((t) => t.$id === selectedTemplateId);
+  const selectedTemplate = computeTemplates.find(
+    (t) => t.$id === selectedTemplateId
+  );
 
   function parseEnvVars(text: string): Record<string, string> {
     const out: Record<string, string> = {};
@@ -293,38 +300,42 @@ export function DeployDrawer({ node, templates, onClose }: DeployDrawerProps) {
             )}
 
             {activeMode === "curated" ? (
-              <div className="grid grid-cols-1 gap-2 max-h-60 overflow-y-auto pr-1">
-                {templates.map((tpl) => {
-                  const selected = tpl.$id === selectedTemplateId;
-                  return (
-                    <button
-                      key={tpl.$id}
-                      type="button"
-                      onClick={() => setSelectedTemplateId(tpl.$id)}
-                      className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
-                        selected
-                          ? "border-emerald-500/70 bg-emerald-500/10"
-                          : "border-zinc-800 bg-zinc-900/50 hover:border-zinc-700"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-white">
-                          {tpl.name}
-                        </span>
-                        <Badge
-                          variant={tpl.category === "ai_app" ? "cyan" : "default"}
-                        >
-                          {tpl.category === "ai_app"
-                            ? "1-Click AI App"
-                            : tpl.category}
-                        </Badge>
-                      </div>
-                      <p className="text-xs text-zinc-400 mt-1">
-                        {tpl.description}
-                      </p>
-                    </button>
-                  );
-                })}
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 gap-2 max-h-60 overflow-y-auto pr-1">
+                  {computeTemplates.map((tpl) => {
+                    const selected = tpl.$id === selectedTemplateId;
+                    return (
+                      <button
+                        key={tpl.$id}
+                        type="button"
+                        onClick={() => setSelectedTemplateId(tpl.$id)}
+                        className={`text-left rounded-lg border p-3 transition-colors cursor-pointer ${
+                          selected
+                            ? "border-emerald-500/70 bg-emerald-500/10"
+                            : "border-zinc-800 bg-zinc-900/50 hover:border-zinc-700"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-medium text-white">
+                            {tpl.name}
+                          </span>
+                          <Badge variant="default">{tpl.category}</Badge>
+                        </div>
+                        <p className="text-xs text-zinc-400 mt-1">
+                          {tpl.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+                <Link
+                  href="/apps"
+                  onClick={onClose}
+                  className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:underline pt-1"
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Want 1-click AI apps without SSH? Open Deploy Apps →
+                </Link>
               </div>
             ) : (
               <div className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-900/40 p-4">

@@ -15,6 +15,7 @@ import {
   Lock,
   Rocket,
   Server,
+  Sparkles,
   Wallet,
 } from "lucide-react";
 import type { PodDoc, VolumeDoc } from "@/lib/appwrite/config";
@@ -140,6 +141,12 @@ export default function ConsolePage() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Link href="/apps">
+              <Button variant="secondary" size="sm">
+                <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                Deploy Apps
+              </Button>
+            </Link>
             <Link href="/browse">
               <Button size="sm">
                 <Rocket className="h-3.5 w-3.5" />
@@ -294,17 +301,23 @@ export default function ConsolePage() {
                 <p className="text-xs text-zinc-400">
                   No running GPU pods right now. Deploy a Secure-tier GPU in seconds.
                 </p>
-                <div className="flex justify-center gap-2 pt-1">
-                  <Link href="/ssh-keys">
-                    <Button variant="outline" size="sm">
-                      <KeyRound className="h-3.5 w-3.5" />
-                      SSH Keys
+                <div className="flex flex-wrap justify-center gap-2 pt-1">
+                  <Link href="/apps">
+                    <Button variant="secondary" size="sm">
+                      <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                      Deploy Apps
                     </Button>
                   </Link>
                   <Link href="/browse">
                     <Button size="sm">
                       <Cpu className="h-3.5 w-3.5" />
                       Browse GPUs
+                    </Button>
+                  </Link>
+                  <Link href="/ssh-keys">
+                    <Button variant="outline" size="sm">
+                      <KeyRound className="h-3.5 w-3.5" />
+                      SSH Keys
                     </Button>
                   </Link>
                 </div>

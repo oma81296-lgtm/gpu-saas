@@ -172,8 +172,12 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
   const [mode, setMode] = useState<"curated" | "custom">("curated");
   const activeMode = CUSTOM_DOCKER_ENABLED ? mode : "curated";
   const [templateCategory, setTemplateCategory] = useState<
-    "all" | "ai_app" | "base" | "notebook"
+    "all" | "base" | "notebook"
   >("all");
+  const computeTemplates = useMemo(
+    () => templates.filter((t) => t.category !== "ai_app"),
+    [templates]
+  );
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
 
   // Custom Docker state
@@ -208,7 +212,7 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
     setStep(1);
     setMode("curated");
     setTemplateCategory("all");
-    setSelectedTemplateId(templates[0]?.$id || "");
+    setSelectedTemplateId(computeTemplates[0]?.$id || "");
     setCustomImage("pytorch/pytorch:2.5.1-cuda12.4-cudnn9-devel");
     setCustomPortList([22, 8888]);
     setPortInput("");
@@ -233,7 +237,7 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
       setPodName("");
       setGpuCount(1);
     }
-  }, [node, templates]);
+  }, [node, computeTemplates]);
 
   // Fetch user resources when modal opens
   useEffect(() => {
@@ -282,13 +286,13 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
   }, [node]);
 
   const filteredTemplates = useMemo(() => {
-    if (templateCategory === "all") return templates;
-    return templates.filter((t) => t.category === templateCategory);
-  }, [templates, templateCategory]);
+    if (templateCategory === "all") return computeTemplates;
+    return computeTemplates.filter((t) => t.category === templateCategory);
+  }, [computeTemplates, templateCategory]);
 
   const selectedTemplate = useMemo(
-    () => templates.find((t) => t.$id === selectedTemplateId),
-    [templates, selectedTemplateId]
+    () => computeTemplates.find((t) => t.$id === selectedTemplateId),
+    [computeTemplates, selectedTemplateId]
   );
 
   const selectedVolume = useMemo(
@@ -811,40 +815,50 @@ export function DeployWizard({ node, templates, onClose }: DeployWizardProps) {
 
                 {activeMode === "curated" ? (
                   <div className="space-y-3">
-                    {/* Category Filter Pills */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {(
-                        [
-                          { id: "all", label: "All Templates" },
-                          { id: "base", label: "Base Image" },
-                          { id: "notebook", label: "Notebook" },
-                          { id: "ai_app", label: "One-Click App" },
-                        ] as const
-                      ).map((cat) => {
-                        const count =
-                          cat.id === "all"
-                            ? templates.length
-                            : templates.filter((t) => t.category === cat.id).length;
-                        if (cat.id !== "all" && count === 0) return null;
-                        const active = templateCategory === cat.id;
-                        return (
-                          <button
-                            key={cat.id}
-                            type="button"
-                            onClick={() => setTemplateCategory(cat.id)}
-                            className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors cursor-pointer ${
-                              active
-                                ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-300"
-                                : "bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700"
-                            }`}
-                          >
-                            {cat.label}
-                            <span className="ml-1.5 text-[10px] opacity-70">
-                              {count}
-                            </span>
-                          </button>
-                        );
-                      })}
+                    {/* Category Filter Pills + Deploy Apps Redirect */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: "all", label: "All Images" },
+                            { id: "base", label: "Base Image" },
+                            { id: "notebook", label: "Notebook" },
+                          ] as const
+                        ).map((cat) => {
+                          const count =
+                            cat.id === "all"
+                              ? computeTemplates.length
+                              : computeTemplates.filter((t) => t.category === cat.id).length;
+                          if (cat.id !== "all" && count === 0) return null;
+                          const active = templateCategory === cat.id;
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => setTemplateCategory(cat.id)}
+                              className={`rounded-full px-3 py-1 text-xs font-medium border transition-colors cursor-pointer ${
+                                active
+                                  ? "bg-emerald-500/15 border-emerald-500/50 text-emerald-300"
+                                  : "bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:text-white hover:border-zinc-700"
+                              }`}
+                            >
+                              {cat.label}
+                              <span className="ml-1.5 text-[10px] opacity-70">
+                                {count}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <Link
+                        href="/apps"
+                        onClick={onClose}
+                        className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 transition-colors"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Looking for 1-Click AI Apps? Go to Deploy Apps →
+                      </Link>
                     </div>
 
                     {/* Compact Visual Template Grid */}

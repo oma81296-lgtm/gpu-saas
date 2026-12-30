@@ -49,9 +49,7 @@ const launchPodSchema = z.object({
     .max(64)
     .regex(/^[a-zA-Z0-9._-]+$/, "Use letters, numbers, dots, underscores or hyphens"),
   gpuCount: z.number().int().min(1).max(16).optional(),
-  sshKeyIds: z
-    .array(z.string().min(1))
-    .min(1, "Select at least one SSH key to deploy a pod"),
+  sshKeyIds: z.array(z.string().min(1)).optional().default([]),
   enableJupyter: z.boolean().optional().default(true),
   volumeId: z.string().optional(),
   enableVolumeEncryption: z.boolean().optional().default(false),
@@ -304,7 +302,46 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 4. Resolve user's SSH keys (or fall back to web-only ephemeral key + platform key)
+    // 4. Resolve upstream template_id (either curated template slug/id, raw UUID, or temporary private template for custom Docker image)
+    let resolvedTemplateId = body.templateId || "";
+    let matchedCurated = false;
+    let isCuratedAiApp = false;
+    if (!body.customDockerImage && (body.templateSlug || body.templateId)) {
+      const curatedTemplates = await getCuratedTemplates();
+      const matched = curatedTemplates.find(
+        (t) =>
+          (body.templateSlug && t.slug === body.templateSlug) ||
+          (body.templateId &&
+            (t.$id === body.templateId || t.slug === body.templateId))
+      );
+      if (matched) {
+        resolvedTemplateId = matched.lium_template_id;
+        matchedCurated = true;
+        isCuratedAiApp = matched.category === "ai_app";
+      }
+    }
+    if (
+      !customDockerAllowed &&
+      !matchedCurated &&
+      resolvedTemplateId.startsWith("custom:")
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Custom Docker image deployments are currently disabled. Please select a curated template.",
+        },
+        { status: 403 }
+      );
+    }
+
+    // 5. Resolve user's SSH keys (required for raw GPU pods; zero-SSH ephemeral/platform key for 1-click AI apps)
+    if (body.sshKeyIds.length === 0 && !isCuratedAiApp) {
+      return NextResponse.json(
+        { error: "Select at least one SSH key to deploy a pod." },
+        { status: 400 }
+      );
+    }
+
     const keyDocs =
       body.sshKeyIds.length > 0
         ? await Promise.all(
@@ -321,36 +358,6 @@ export async function POST(req: NextRequest) {
             })
           )
         : [getPlatformSshPublicKey() || generateEphemeralSshPublicKey()];
-
-    // 5. Resolve upstream template_id (either curated template slug/id, raw UUID, or temporary private template for custom Docker image)
-    let resolvedTemplateId = body.templateId || "";
-    let matchedCurated = false;
-    if (!body.customDockerImage && (body.templateSlug || body.templateId)) {
-      const curatedTemplates = await getCuratedTemplates();
-      const matched = curatedTemplates.find(
-        (t) =>
-          (body.templateSlug && t.slug === body.templateSlug) ||
-          (body.templateId &&
-            (t.$id === body.templateId || t.slug === body.templateId))
-      );
-      if (matched) {
-        resolvedTemplateId = matched.lium_template_id;
-        matchedCurated = true;
-      }
-    }
-    if (
-      !customDockerAllowed &&
-      !matchedCurated &&
-      resolvedTemplateId.startsWith("custom:")
-    ) {
-      return NextResponse.json(
-        {
-          error:
-            "Custom Docker image deployments are currently disabled. Please select a curated template.",
-        },
-        { status: 403 }
-      );
-    }
     let customImageUsed: string | null = null;
     let appAuthToken: string | null = null;
 
