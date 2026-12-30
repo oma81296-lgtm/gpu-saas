@@ -47,7 +47,20 @@ export async function OPTIONS() {
   return new NextResponse(null, { status: 204, headers: CORS_HEADERS });
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  // Per the MCP Streamable HTTP spec, stateless servers that do not expose
+  // a server-initiated SSE stream must return 405 for text/event-stream GETs.
+  const accept = req.headers.get("accept") || "";
+  if (accept.includes("text/event-stream")) {
+    return new NextResponse(null, {
+      status: 405,
+      headers: {
+        ...CORS_HEADERS,
+        Allow: "POST, DELETE, OPTIONS",
+      },
+    });
+  }
+
   // Stateless Streamable HTTP MCP endpoint metadata & health check
   return NextResponse.json(
     {

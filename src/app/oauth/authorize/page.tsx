@@ -210,7 +210,7 @@ function OAuthAuthorizeInner() {
                 </li>
                 <li className="flex items-center gap-2 text-zinc-400">
                   <XCircle className="h-3.5 w-3.5 text-zinc-500 shrink-0" />
-                  Cannot create/revoke API keys or access admin tools
+                  Cannot create or revoke API keys, or modify account settings
                 </li>
               </ul>
             </div>

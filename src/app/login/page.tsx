@@ -89,6 +89,17 @@ function formatLoginError(err: unknown): string {
   return rawMessage || "Invalid email or password. Please try again.";
 }
 
+function formatNextDestination(nextPath: string): {
+  label: string;
+  isPath: boolean;
+} {
+  const pathname = (nextPath.split(/[?#]/)[0] || "/console").trim();
+  if (pathname === "/oauth/authorize" || pathname.startsWith("/oauth/")) {
+    return { label: "MCP authorization", isPath: false };
+  }
+  return { label: pathname, isPath: true };
+}
+
 function isActiveSessionError(err: unknown): boolean {
   const code =
     typeof err === "object" && err !== null && "type" in err
@@ -284,6 +295,7 @@ function LoginForm() {
   const rawNext = searchParams.get("next") || "";
   const safeNext = sanitizeNextPath(rawNext, "/console");
   const hasCustomNext = Boolean(rawNext && safeNext !== "/console");
+  const nextDestination = formatNextDestination(safeNext);
   const oauthErrorParam = searchParams.get("error");
   const oauthProviderParam = searchParams.get("provider");
 
@@ -517,10 +529,18 @@ function LoginForm() {
           {/* Heading */}
           <div className="space-y-2">
             {hasCustomNext && (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-[11px] font-medium text-zinc-300">
-                <Lock className="h-3 w-3 text-emerald-400" />
-                Sign in to continue to{" "}
-                <span className="font-mono text-white">{safeNext}</span>
+              <span className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 px-2.5 py-1 text-[11px] font-medium text-zinc-300">
+                <Lock className="h-3 w-3 shrink-0 text-emerald-400" />
+                <span className="shrink-0">Sign in to continue to</span>
+                <span
+                  className={
+                    nextDestination.isPath
+                      ? "truncate font-mono text-white"
+                      : "truncate text-white"
+                  }
+                >
+                  {nextDestination.label}
+                </span>
               </span>
             )}
             <h1 className="text-2xl sm:text-[26px] font-semibold tracking-tight text-white">
