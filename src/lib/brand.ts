@@ -41,24 +41,63 @@ function parsePositiveIntEnv(
   return parsed;
 }
 
-const parsedTopUpMinUsd = parsePositiveIntEnv(
-  process.env.NEXT_PUBLIC_TOPUP_MIN_USD,
-  5
-);
-const parsedTopUpMaxUsd = parsePositiveIntEnv(
-  process.env.NEXT_PUBLIC_TOPUP_MAX_USD,
-  1000
-);
+function readPublicEnv(
+  key:
+    | "NEXT_PUBLIC_TOPUP_MIN_USD"
+    | "NEXT_PUBLIC_TOPUP_MAX_USD"
+    | "NEXT_PUBLIC_TOPUP_DEFAULT_USD",
+  inlinedValue: string | undefined
+): string | undefined {
+  if (typeof window === "undefined") {
+    return process.env[key] ?? inlinedValue;
+  }
+  return inlinedValue;
+}
 
-export const TOPUP_MIN_USD = Math.min(parsedTopUpMinUsd, parsedTopUpMaxUsd);
-export const TOPUP_MAX_USD = Math.max(parsedTopUpMinUsd, parsedTopUpMaxUsd);
-export const TOPUP_DEFAULT_USD = Math.min(
-  TOPUP_MAX_USD,
-  Math.max(
-    TOPUP_MIN_USD,
-    parsePositiveIntEnv(process.env.NEXT_PUBLIC_TOPUP_DEFAULT_USD, 25)
-  )
-);
+export function getTopUpLimits(): {
+  minUsd: number;
+  maxUsd: number;
+  defaultUsd: number;
+} {
+  const parsedMin = parsePositiveIntEnv(
+    readPublicEnv(
+      "NEXT_PUBLIC_TOPUP_MIN_USD",
+      process.env.NEXT_PUBLIC_TOPUP_MIN_USD
+    ),
+    5
+  );
+  const parsedMax = parsePositiveIntEnv(
+    readPublicEnv(
+      "NEXT_PUBLIC_TOPUP_MAX_USD",
+      process.env.NEXT_PUBLIC_TOPUP_MAX_USD
+    ),
+    1000
+  );
+
+  const minUsd = Math.min(parsedMin, parsedMax);
+  const maxUsd = Math.max(parsedMin, parsedMax);
+  const defaultUsd = Math.min(
+    maxUsd,
+    Math.max(
+      minUsd,
+      parsePositiveIntEnv(
+        readPublicEnv(
+          "NEXT_PUBLIC_TOPUP_DEFAULT_USD",
+          process.env.NEXT_PUBLIC_TOPUP_DEFAULT_USD
+        ),
+        25
+      )
+    )
+  );
+
+  return { minUsd, maxUsd, defaultUsd };
+}
+
+const initialTopUpLimits = getTopUpLimits();
+
+export const TOPUP_MIN_USD = initialTopUpLimits.minUsd;
+export const TOPUP_MAX_USD = initialTopUpLimits.maxUsd;
+export const TOPUP_DEFAULT_USD = initialTopUpLimits.defaultUsd;
 
 export const TOPUP_PRESETS = [
   {
